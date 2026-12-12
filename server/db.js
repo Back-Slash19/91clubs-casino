@@ -213,21 +213,16 @@ function seedDefaults() {
     insertPromo.run('VIP100', 100, 200);
   }
 
-  // Seed default admin & demo user if not present
+  // Seed default admin account from environment variables if no admin exists
   const adminExists = db.prepare('SELECT id FROM users WHERE role = ?').get('admin');
   if (!adminExists) {
-    const adminHash = bcrypt.hashSync('admin123', 10);
+    const adminUser = process.env.ADMIN_USERNAME || 'admin';
+    const adminEmail = process.env.ADMIN_EMAIL || 'admin@91clubs.xyz';
+    const adminPass = process.env.ADMIN_PASSWORD || 'admin123';
+    const adminHash = bcrypt.hashSync(adminPass, 10);
     db.prepare(
       'INSERT INTO users (username, email, password_hash, role, coins, status) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run('admin', 'admin@royalcasino.com', adminHash, 'admin', 1000000, 'active');
-  }
-
-  const demoExists = db.prepare('SELECT id FROM users WHERE username = ?').get('player1');
-  if (!demoExists) {
-    const userHash = bcrypt.hashSync('player123', 10);
-    db.prepare(
-      'INSERT INTO users (username, email, password_hash, role, coins, status) VALUES (?, ?, ?, ?, ?, ?)'
-    ).run('player1', 'player1@royalcasino.com', userHash, 'user', 5000, 'active');
+    ).run(adminUser, adminEmail, adminHash, 'admin', 1000000, 'active');
   }
 
   // Seed default payment links

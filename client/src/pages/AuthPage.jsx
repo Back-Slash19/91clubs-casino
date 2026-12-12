@@ -289,33 +289,6 @@ export default function AuthPage() {
             <span>Customer Service</span>
           </button>
         </div>
-
-        {/* Demo Quick Login */}
-        <div className="mt-6 pt-4 border-t border-slate-200">
-          <div className="text-[11px] font-semibold text-[#768096] mb-2">Quick Demo Login</div>
-          <div className="grid grid-cols-2 gap-2">
-            <button
-              type="button"
-              onClick={() => quickFill('player1', 'player123', 'email')}
-              className="p-2.5 rounded-xl bg-white border border-slate-200 hover:border-[#f95959] text-left shadow-sm"
-            >
-              <div className="text-xs font-bold text-[#1e2637] flex items-center gap-1">
-                <User className="w-3.5 h-3.5 text-[#f95959]" /> Player Demo
-              </div>
-              <div className="text-[11px] text-[#768096]">player1 / player123</div>
-            </button>
-            <button
-              type="button"
-              onClick={() => quickFill('admin', 'admin123', 'email')}
-              className="p-2.5 rounded-xl bg-white border border-slate-200 hover:border-emerald-500 text-left shadow-sm"
-            >
-              <div className="text-xs font-bold text-emerald-600 flex items-center gap-1">
-                <ShieldCheck className="w-3.5 h-3.5" /> Admin Panel
-              </div>
-              <div className="text-[11px] text-[#768096]">admin / admin123</div>
-            </button>
-          </div>
-        </div>
       </div>
     </div>
   );
