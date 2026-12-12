@@ -28,6 +28,10 @@ import {
 
 await initDatabase();
 
+process.on('unhandledRejection', (err) => {
+  console.error('Unhandled promise rejection:', err?.message || err);
+});
+
 const allowedOrigins = process.env.CLIENT_ORIGIN
   ? process.env.CLIENT_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean)
   : '*';
