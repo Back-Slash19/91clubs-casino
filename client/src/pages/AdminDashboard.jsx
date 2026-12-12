@@ -382,25 +382,25 @@ export default function AdminDashboard({ onSwitchToUser }) {
           <div className="grid sm:grid-cols-2 lg:grid-cols-4 gap-4">
             <div className="glass-panel rounded-2xl p-5 border border-slate-800">
               <div className="text-xs text-slate-400">Pending Deposits</div>
-              <div className="text-2xl font-black text-amber-400 mt-1">{stats.pendingDeposits.c} Requests</div>
-              <div className="text-xs text-slate-400 mt-1">{stats.pendingDeposits.s.toLocaleString()} Coins</div>
+              <div className="text-2xl font-black text-amber-400 mt-1">{Number(stats.pendingDeposits?.c || 0)} Requests</div>
+              <div className="text-xs text-slate-400 mt-1">{Number(stats.pendingDeposits?.s || 0).toLocaleString()} Coins</div>
             </div>
             <div className="glass-panel rounded-2xl p-5 border border-slate-800">
               <div className="text-xs text-slate-400">Pending Withdrawals</div>
-              <div className="text-2xl font-black text-rose-400 mt-1">{stats.pendingWithdraws.c} Requests</div>
-              <div className="text-xs text-slate-400 mt-1">{stats.pendingWithdraws.s.toLocaleString()} Coins</div>
+              <div className="text-2xl font-black text-rose-400 mt-1">{Number(stats.pendingWithdraws?.c || 0)} Requests</div>
+              <div className="text-xs text-slate-400 mt-1">{Number(stats.pendingWithdraws?.s || 0).toLocaleString()} Coins</div>
             </div>
             <div className="glass-panel rounded-2xl p-5 border border-slate-800">
               <div className="text-xs text-slate-400">Registered Players</div>
-              <div className="text-2xl font-black text-white mt-1">{stats.totalUsers}</div>
-              <div className="text-xs text-slate-400 mt-1">Total Wallet Coins: {stats.totalCoins.toLocaleString()}</div>
+              <div className="text-2xl font-black text-white mt-1">{Number(stats.totalUsers || 0)}</div>
+              <div className="text-xs text-slate-400 mt-1">Total Wallet Coins: {Number(stats.totalCoins || 0).toLocaleString()}</div>
             </div>
             <div className="glass-panel rounded-2xl p-5 border border-slate-800">
               <div className="text-xs text-slate-400">House Net Profit</div>
-              <div className={`text-2xl font-black mt-1 ${stats.houseProfit >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                {stats.houseProfit.toLocaleString()} Coins
+              <div className={`text-2xl font-black mt-1 ${Number(stats.houseProfit || 0) >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {Number(stats.houseProfit || 0).toLocaleString()} Coins
               </div>
-              <div className="text-xs text-slate-400 mt-1">{stats.totalBets} Total Bets</div>
+              <div className="text-xs text-slate-400 mt-1">{Number(stats.totalBets || 0)} Total Bets</div>
             </div>
           </div>
         )}

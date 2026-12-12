@@ -990,20 +990,34 @@ app.post('/api/games/motorace/play', requireAuth, async (req, res) => {
 // Admin Panel Routes
 // ============================================================================
 app.get('/api/admin/dashboard', requireAuth, requireAdmin, async (req, res) => {
-  const totalUsers = (await db.get("SELECT COUNT(*) as c FROM users WHERE role = 'user'")).c;
-  const totalCoins = (await db.get("SELECT COALESCE(SUM(coins), 0) as s FROM users WHERE role = 'user'")).s;
-  const pendingDeposits = (await db.get("SELECT COUNT(*) as c, COALESCE(SUM(amount), 0) as s FROM transactions WHERE type = 'deposit' AND status = 'pending'"));
-  const pendingWithdraws = (await db.get("SELECT COUNT(*) as c, COALESCE(SUM(amount), 0) as s FROM transactions WHERE type = 'withdraw' AND status = 'pending'"));
-  const betStats = (await db.get('SELECT COUNT(*) as totalBets, COALESCE(SUM(bet_amount), 0) as totalWagered, COALESCE(SUM(payout), 0) as totalPayout FROM bets'));
+  const totalUsersRow = await db.get("SELECT COUNT(*) as c FROM users WHERE role = 'user'");
+  const totalCoinsRow = await db.get("SELECT COALESCE(SUM(coins), 0) as s FROM users WHERE role = 'user'");
+  const pendingDepositsRow = await db.get("SELECT COUNT(*) as c, COALESCE(SUM(amount), 0) as s FROM transactions WHERE type = 'deposit' AND status = 'pending'");
+  const pendingWithdrawsRow = await db.get("SELECT COUNT(*) as c, COALESCE(SUM(amount), 0) as s FROM transactions WHERE type = 'withdraw' AND status = 'pending'");
+  const betStats = await db.get('SELECT COUNT(*) as total_bets, COALESCE(SUM(bet_amount), 0) as total_wagered, COALESCE(SUM(payout), 0) as total_payout FROM bets');
+
+  const totalUsers = Number(totalUsersRow?.c || 0);
+  const totalCoins = Number(totalCoinsRow?.s || 0);
+  const pendingDeposits = {
+    c: Number(pendingDepositsRow?.c || 0),
+    s: Number(pendingDepositsRow?.s || 0)
+  };
+  const pendingWithdraws = {
+    c: Number(pendingWithdrawsRow?.c || 0),
+    s: Number(pendingWithdrawsRow?.s || 0)
+  };
+  const totalBets = Number(betStats?.total_bets ?? betStats?.totalBets ?? 0);
+  const totalWagered = Number(betStats?.total_wagered ?? betStats?.totalWagered ?? 0);
+  const totalPayout = Number(betStats?.total_payout ?? betStats?.totalPayout ?? 0);
 
   res.json({
     totalUsers,
     totalCoins,
     pendingDeposits,
     pendingWithdraws,
-    totalBets: betStats.totalBets,
-    totalWagered: betStats.totalWagered,
-    houseProfit: Number((betStats.totalWagered - betStats.totalPayout).toFixed(2))
+    totalBets,
+    totalWagered,
+    houseProfit: Number((totalWagered - totalPayout).toFixed(2))
   });
 });
 
@@ -1394,21 +1408,27 @@ app.get('/api/admin/bets', requireAuth, requireAdmin, async (req, res) => {
     outcome: r.outcome_json ? JSON.parse(r.outcome_json) : {}
   }));
 
-  const summary = (await db.get(`
+  const summaryRow = (await db.get(`
     SELECT
-      COUNT(*) as totalBets,
-      COALESCE(SUM(b.bet_amount), 0) as totalWagered,
-      COALESCE(SUM(b.payout), 0) as totalPayout
+      COUNT(*) as total_bets,
+      COALESCE(SUM(b.bet_amount), 0) as total_wagered,
+      COALESCE(SUM(b.payout), 0) as total_payout
     FROM bets b
     LEFT JOIN users u ON u.id = b.user_id
     ${whereSql}
   `, [...params]));
 
+  const totalBets = Number(summaryRow?.total_bets ?? summaryRow?.totalBets ?? 0);
+  const totalWagered = Number(summaryRow?.total_wagered ?? summaryRow?.totalWagered ?? 0);
+  const totalPayout = Number(summaryRow?.total_payout ?? summaryRow?.totalPayout ?? 0);
+
   res.json({
     bets,
     summary: {
-      ...summary,
-      houseNetProfit: Number((summary.totalWagered - summary.totalPayout).toFixed(2))
+      totalBets,
+      totalWagered,
+      totalPayout,
+      houseNetProfit: Number((totalWagered - totalPayout).toFixed(2))
     }
   });
 });
