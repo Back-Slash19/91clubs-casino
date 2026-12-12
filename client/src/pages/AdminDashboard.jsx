@@ -53,8 +53,12 @@ export default function AdminDashboard({ onSwitchToUser }) {
   const [settings, setSettings] = useState({
     joining_bonus_coins: 200,
     new_user_win_rate: 60,
-    min_first_deposit_for_withdraw: 500
+    min_first_deposit_for_withdraw: 500,
+    referral_bonus_coins: 50
   });
+  const [referrals, setReferrals] = useState({ referrals: [], pendingCount: 0 });
+  const [refFilter, setRefFilter] = useState('all');
+  const [refBonusInputs, setRefBonusInputs] = useState({});
   const [promos, setPromos] = useState([]);
   const [newPromo, setNewPromo] = useState({ code: '', bonus_coins: 50, max_uses: 100 });
   const [sentNotifications, setSentNotifications] = useState([]);
@@ -62,7 +66,7 @@ export default function AdminDashboard({ onSwitchToUser }) {
 
   const loadAll = async () => {
     try {
-      const [dash, notifs, txs, links, usr, gms, setRes, promoRes, wingoRes] = await Promise.all([
+      const [dash, notifs, txs, links, usr, gms, setRes, promoRes, wingoRes, refRes] = await Promise.all([
         apiFetch('/api/admin/dashboard'),
         apiFetch('/api/admin/notifications'),
         apiFetch(`/api/admin/transactions?status=${txFilter}`),
@@ -71,7 +75,8 @@ export default function AdminDashboard({ onSwitchToUser }) {
         apiFetch('/api/admin/games'),
         apiFetch('/api/admin/settings'),
         apiFetch('/api/admin/promos'),
-        apiFetch('/api/admin/wingo/live')
+        apiFetch('/api/admin/wingo/live'),
+        apiFetch(`/api/admin/referrals?status=${refFilter}`)
       ]);
       setStats(dash);
       setNotifications(notifs.notifications || []);
@@ -83,6 +88,7 @@ export default function AdminDashboard({ onSwitchToUser }) {
       if (setRes.settings) setSettings(setRes.settings);
       setPromos(promoRes.promos || []);
       if (wingoRes) setWingoLive(wingoRes);
+      if (refRes) setReferrals(refRes);
     } catch (err) {
       console.error(err);
     }
@@ -103,9 +109,27 @@ export default function AdminDashboard({ onSwitchToUser }) {
     }
   };
 
+  const handleReferralAction = async (id, action, defaultBonus) => {
+    try {
+      const bonusVal = refBonusInputs[id] !== undefined ? Number(refBonusInputs[id]) : Number(defaultBonus || 50);
+      await apiFetch(`/api/admin/referrals/${id}/${action}`, {
+        method: 'POST',
+        body: JSON.stringify({ bonusCoins: bonusVal })
+      });
+      addToast(
+        action === 'approve' ? 'Referral Succeeded!' : 'Referral Rejected',
+        action === 'approve' ? `Credited +₹${bonusVal} to referrer` : 'Referral marked rejected',
+        action === 'approve' ? 'success' : 'warning'
+      );
+      loadAll();
+    } catch (err) {
+      addToast('Error', err.message, 'warning');
+    }
+  };
+
   useEffect(() => {
     loadAll();
-  }, [txFilter]);
+  }, [txFilter, refFilter]);
 
   useEffect(() => {
     if (tab === 'history') {
@@ -334,6 +358,7 @@ export default function AdminDashboard({ onSwitchToUser }) {
             { id: 'games', label: 'Game Results & Algorithms', icon: Sliders },
             { id: 'history', label: 'Player Game History', icon: History },
             { id: 'users', label: 'User Configurations', icon: Users },
+            { id: 'referrals', label: `Referrals (${referrals.pendingCount || 0})`, icon: Users },
             { id: 'settings', label: 'Bonus & Withdraw Rules', icon: Zap },
             { id: 'promos', label: 'Coupons & Promo Codes', icon: Plus },
             { id: 'notifications', label: `Notifications (${unreadNotifs})`, icon: Bell }
@@ -993,6 +1018,120 @@ export default function AdminDashboard({ onSwitchToUser }) {
           </div>
         )}
 
+        {/* REFERRALS APPROVALS */}
+        {tab === 'referrals' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex gap-2">
+                {['all', 'pending', 'approved', 'rejected'].map((st) => (
+                  <button
+                    key={st}
+                    onClick={() => setRefFilter(st)}
+                    className={`px-3.5 py-1.5 rounded-xl text-xs font-bold capitalize border ${
+                      refFilter === st
+                        ? 'bg-emerald-500 text-slate-950 border-emerald-500'
+                        : 'bg-slate-900 text-slate-300 border-slate-800'
+                    }`}
+                  >
+                    {st === 'approved' ? 'Succeeded' : st}
+                  </button>
+                ))}
+              </div>
+              <button
+                onClick={loadAll}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-slate-800 text-xs text-slate-200 hover:bg-slate-700"
+              >
+                <RefreshCw className="w-3.5 h-3.5" /> Refresh
+              </button>
+            </div>
+
+            <div className="glass-panel rounded-2xl border border-slate-800 overflow-x-auto">
+              <table className="w-full text-xs text-left">
+                <thead className="text-slate-400 border-b border-slate-800 bg-slate-900/60">
+                  <tr>
+                    <th className="p-3.5">Referrer</th>
+                    <th className="p-3.5">Referral ID Used</th>
+                    <th className="p-3.5">Referred Player</th>
+                    <th className="p-3.5">Player Activity</th>
+                    <th className="p-3.5">Reward (₹)</th>
+                    <th className="p-3.5">Status</th>
+                    <th className="p-3.5">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-800/60">
+                  {(referrals.referrals || []).length === 0 ? (
+                    <tr>
+                      <td colSpan={7} className="p-8 text-center text-slate-400">No referral records found.</td>
+                    </tr>
+                  ) : (
+                    referrals.referrals.map((r) => (
+                      <tr key={r.id}>
+                        <td className="p-3.5">
+                          <div className="font-bold text-white">{r.referrer_username}</div>
+                          <div className="text-[11px] text-slate-400">{r.referrer_phone}</div>
+                        </td>
+                        <td className="p-3.5 font-mono font-bold text-amber-300">{r.referral_code}</td>
+                        <td className="p-3.5">
+                          <div className="font-bold text-white">{r.referred_username}</div>
+                          <div className="text-[11px] text-slate-400">{r.referred_phone}</div>
+                        </td>
+                        <td className="p-3.5 text-slate-300">
+                          <div>Deposited: <b className="text-emerald-400">₹{Number(r.referred_total_deposited || 0).toFixed(0)}</b></div>
+                          <div>Wagered: <b className="text-slate-200">₹{Number(r.referred_total_wagered || 0).toFixed(0)}</b></div>
+                        </td>
+                        <td className="p-3.5">
+                          {r.status === 'pending' ? (
+                            <input
+                              type="number"
+                              min={0}
+                              value={refBonusInputs[r.id] ?? r.bonus_coins}
+                              onChange={(e) => setRefBonusInputs({ ...refBonusInputs, [r.id]: e.target.value })}
+                              className="w-20 px-2 py-1 rounded-lg bg-slate-900 border border-slate-700 text-xs text-white font-mono"
+                            />
+                          ) : (
+                            <span className="font-mono font-bold text-amber-300">₹{Number(r.bonus_coins || 0).toFixed(2)}</span>
+                          )}
+                        </td>
+                        <td className="p-3.5">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            r.status === 'approved'
+                              ? 'bg-emerald-500/20 text-emerald-400'
+                              : r.status === 'rejected'
+                              ? 'bg-rose-500/20 text-rose-400'
+                              : 'bg-amber-500/20 text-amber-300'
+                          }`}>
+                            {r.status === 'approved' ? 'Succeeded' : r.status}
+                          </span>
+                        </td>
+                        <td className="p-3.5">
+                          {r.status === 'pending' ? (
+                            <div className="flex gap-1.5">
+                              <button
+                                onClick={() => handleReferralAction(r.id, 'approve', r.bonus_coins)}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-500 text-slate-950 font-bold hover:brightness-110 flex items-center gap-1"
+                              >
+                                <Check className="w-3.5 h-3.5" /> Approve
+                              </button>
+                              <button
+                                onClick={() => handleReferralAction(r.id, 'reject', r.bonus_coins)}
+                                className="px-2.5 py-1 rounded-lg bg-rose-500/20 text-rose-300 font-bold hover:bg-rose-500/30 flex items-center gap-1"
+                              >
+                                <X className="w-3.5 h-3.5" /> Reject
+                              </button>
+                            </div>
+                          ) : (
+                            <span className="text-slate-500 text-[11px]">{r.admin_note || 'Processed'}</span>
+                          )}
+                        </td>
+                      </tr>
+                    ))
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
+
         {/* BONUS & WITHDRAWAL RULES */}
         {tab === 'settings' && (
           <form onSubmit={saveSettings} className="glass-panel rounded-2xl p-6 border border-slate-800 max-w-2xl space-y-5">
@@ -1031,6 +1170,16 @@ export default function AdminDashboard({ onSwitchToUser }) {
                   min={0}
                   value={settings.min_first_deposit_for_withdraw}
                   onChange={(e) => setSettings({ ...settings, min_first_deposit_for_withdraw: Number(e.target.value) })}
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-xs text-slate-400 mb-1.5">Default Referral Bonus (Coins)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={settings.referral_bonus_coins ?? 50}
+                  onChange={(e) => setSettings({ ...settings, referral_bonus_coins: Number(e.target.value) })}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-slate-900 border border-slate-700 text-white font-mono"
                 />
               </div>

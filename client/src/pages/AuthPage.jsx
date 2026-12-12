@@ -5,14 +5,15 @@ import { useAuth } from '../context/AuthContext';
 
 export default function AuthPage() {
   const { login } = useAuth();
-  const [mode, setMode] = useState('login'); // 'login' | 'register'
+  const initialRef = typeof window !== 'undefined' ? (new URLSearchParams(window.location.search).get('ref') || '') : '';
+  const [mode, setMode] = useState(initialRef ? 'register' : 'login'); // 'login' | 'register'
   const [loginTab, setLoginTab] = useState('phone'); // 'phone' | 'email'
   const [countryCode, setCountryCode] = useState('+91');
   const [phone, setPhone] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
-  const [inviteCode, setInviteCode] = useState('');
+  const [inviteCode, setInviteCode] = useState(initialRef.toUpperCase());
   const [showPass, setShowPass] = useState(false);
   const [remember, setRemember] = useState(true);
   const [agree, setAgree] = useState(true);

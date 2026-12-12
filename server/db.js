@@ -202,6 +202,18 @@ export async function initDatabase() {
         UNIQUE(promo_id, user_id)
       );
 
+      CREATE TABLE IF NOT EXISTS referrals (
+        id SERIAL PRIMARY KEY,
+        referrer_id INTEGER NOT NULL REFERENCES users(id),
+        referred_user_id INTEGER NOT NULL UNIQUE REFERENCES users(id),
+        referral_code TEXT NOT NULL,
+        bonus_coins DOUBLE PRECISION NOT NULL DEFAULT 50,
+        status TEXT NOT NULL DEFAULT 'pending',
+        admin_note TEXT DEFAULT '',
+        created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+        processed_at TIMESTAMP DEFAULT NULL
+      );
+
       CREATE INDEX IF NOT EXISTS idx_bets_user_id ON bets(user_id, id DESC);
       CREATE INDEX IF NOT EXISTS idx_bets_game_key ON bets(game_key, id DESC);
       CREATE INDEX IF NOT EXISTS idx_bets_round_code ON bets(round_code);
@@ -209,6 +221,8 @@ export async function initDatabase() {
       CREATE INDEX IF NOT EXISTS idx_game_rounds_code ON game_rounds(round_code);
       CREATE INDEX IF NOT EXISTS idx_tx_user_status ON transactions(user_id, status, id DESC);
       CREATE INDEX IF NOT EXISTS idx_notifs_target_read ON notifications(target_role, target_user_id, is_read, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_id, status, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_referrals_status ON referrals(status, id DESC);
     `);
   } else {
     await db.exec(`
@@ -337,6 +351,20 @@ export async function initDatabase() {
         FOREIGN KEY (user_id) REFERENCES users(id)
       );
 
+      CREATE TABLE IF NOT EXISTS referrals (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        referrer_id INTEGER NOT NULL,
+        referred_user_id INTEGER NOT NULL UNIQUE,
+        referral_code TEXT NOT NULL,
+        bonus_coins REAL NOT NULL DEFAULT 50,
+        status TEXT NOT NULL DEFAULT 'pending',
+        admin_note TEXT DEFAULT '',
+        created_at TEXT DEFAULT CURRENT_TIMESTAMP,
+        processed_at TEXT DEFAULT NULL,
+        FOREIGN KEY (referrer_id) REFERENCES users(id),
+        FOREIGN KEY (referred_user_id) REFERENCES users(id)
+      );
+
       CREATE INDEX IF NOT EXISTS idx_bets_user_id ON bets(user_id, id DESC);
       CREATE INDEX IF NOT EXISTS idx_bets_game_key ON bets(game_key, id DESC);
       CREATE INDEX IF NOT EXISTS idx_bets_round_code ON bets(round_code);
@@ -344,6 +372,8 @@ export async function initDatabase() {
       CREATE INDEX IF NOT EXISTS idx_game_rounds_code ON game_rounds(round_code);
       CREATE INDEX IF NOT EXISTS idx_tx_user_status ON transactions(user_id, status, id DESC);
       CREATE INDEX IF NOT EXISTS idx_notifs_target_read ON notifications(target_role, target_user_id, is_read, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_referrals_referrer ON referrals(referrer_id, status, id DESC);
+      CREATE INDEX IF NOT EXISTS idx_referrals_status ON referrals(status, id DESC);
     `);
   }
 
@@ -358,7 +388,8 @@ export async function getPlatformSettings() {
   return {
     joining_bonus_coins: Number(map.joining_bonus_coins ?? 200),
     new_user_win_rate: Number(map.new_user_win_rate ?? 60),
-    min_first_deposit_for_withdraw: Number(map.min_first_deposit_for_withdraw ?? 500)
+    min_first_deposit_for_withdraw: Number(map.min_first_deposit_for_withdraw ?? 500),
+    referral_bonus_coins: Number(map.referral_bonus_coins ?? 50)
   };
 }
 
@@ -373,7 +404,8 @@ async function seedDefaults() {
   const defaultSettings = {
     joining_bonus_coins: '200',
     new_user_win_rate: '60',
-    min_first_deposit_for_withdraw: '500'
+    min_first_deposit_for_withdraw: '500',
+    referral_bonus_coins: '50'
   };
   for (const [k, v] of Object.entries(defaultSettings)) {
     await db.run('INSERT INTO platform_settings (key, value) VALUES (?, ?) ON CONFLICT DO NOTHING', [k, v]);

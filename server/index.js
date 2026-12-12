@@ -118,6 +118,25 @@ app.post('/api/auth/register', async (req, res) => {
 
   const info = (await db.run('INSERT INTO users (username, email, phone, invite_code, password_hash, role, coins, status, win_rate_override, joining_bonus_received) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [cleanUser, cleanEmail, cleanPhone, myInviteCode, hash, 'user', bonus, 'active', winRate, bonus]));
 
+  if (inviteCode && String(inviteCode).trim()) {
+    const cleanRef = String(inviteCode).trim().toUpperCase();
+    const referrer = await db.get('SELECT id, username, invite_code FROM users WHERE UPPER(invite_code) = ?', [cleanRef]);
+    if (referrer && referrer.id !== info.lastInsertRowid) {
+      const refBonus = Number(settings.referral_bonus_coins ?? 50);
+      await db.run(
+        'INSERT INTO referrals (referrer_id, referred_user_id, referral_code, bonus_coins, status) VALUES (?, ?, ?, ?, ?)',
+        [referrer.id, info.lastInsertRowid, cleanRef, refBonus, 'pending']
+      );
+      await createNotification({
+        targetRole: 'admin',
+        type: 'referral_pending',
+        title: 'New Referral Pending Approval',
+        message: `${cleanUser} registered using ${referrer.username}'s referral ID (${cleanRef})`,
+        meta: { referrerId: referrer.id, referredUserId: info.lastInsertRowid, referralCode: cleanRef }
+      });
+    }
+  }
+
   const user = (await db.get('SELECT id, username, email, phone, invite_code, role, coins, status, win_rate_override, max_bet, joining_bonus_received, total_wagered, total_deposited, created_at FROM users WHERE id = ?', [info.lastInsertRowid]));
 
   const token = signToken(user);
@@ -1463,6 +1482,129 @@ app.put('/api/admin/promos/:id', requireAuth, requireAdmin, async (req, res) => 
 app.delete('/api/admin/promos/:id', requireAuth, requireAdmin, async (req, res) => {
   (await db.run('DELETE FROM promo_redemptions WHERE promo_id = ?', [req.params.id]));
   (await db.run('DELETE FROM promo_codes WHERE id = ?', [req.params.id]));
+  res.json({ ok: true });
+});
+
+// ============================================================================
+// Referral System (User Custom Referral ID + Admin Referral Approval)
+// ============================================================================
+app.get('/api/referrals/me', requireAuth, async (req, res) => {
+  const referrals = await db.all(`
+    SELECT r.*, u.username as referred_username, u.phone as referred_phone,
+           u.total_deposited as referred_total_deposited, u.total_wagered as referred_total_wagered
+    FROM referrals r
+    LEFT JOIN users u ON u.id = r.referred_user_id
+    WHERE r.referrer_id = ?
+    ORDER BY r.id DESC
+  `, [req.user.id]);
+
+  const approvedCount = referrals.filter((r) => r.status === 'approved').length;
+  const pendingCount = referrals.filter((r) => r.status === 'pending').length;
+  const totalCommissionEarned = referrals
+    .filter((r) => r.status === 'approved')
+    .reduce((sum, r) => sum + Number(r.bonus_coins || 0), 0);
+
+  res.json({
+    inviteCode: req.user.invite_code || '',
+    totalReferrals: referrals.length,
+    approvedCount,
+    pendingCount,
+    totalCommissionEarned,
+    referrals
+  });
+});
+
+app.put('/api/referrals/code', requireAuth, async (req, res) => {
+  const raw = String(req.body.code || '').trim().toUpperCase();
+  if (!/^[A-Z0-9_]{4,16}$/.test(raw)) {
+    return res.status(400).json({ error: 'Referral ID must be 4–16 letters, numbers, or underscores (no spaces)' });
+  }
+  const existing = await db.get('SELECT id FROM users WHERE UPPER(invite_code) = ? AND id != ?', [raw, req.user.id]);
+  if (existing) {
+    return res.status(409).json({ error: 'This referral ID is already taken by another player' });
+  }
+  await db.run('UPDATE users SET invite_code = ? WHERE id = ?', [raw, req.user.id]);
+  res.json({ inviteCode: raw, message: `Referral ID updated to ${raw}` });
+});
+
+app.get('/api/admin/referrals', requireAuth, requireAdmin, async (req, res) => {
+  const { status = 'all' } = req.query;
+  const where = status && status !== 'all' ? 'WHERE r.status = ?' : '';
+  const params = status && status !== 'all' ? [status] : [];
+
+  const referrals = await db.all(`
+    SELECT r.*,
+           ref_u.username as referrer_username, ref_u.phone as referrer_phone, ref_u.invite_code as referrer_code,
+           new_u.username as referred_username, new_u.phone as referred_phone,
+           new_u.total_deposited as referred_total_deposited, new_u.total_wagered as referred_total_wagered,
+           new_u.coins as referred_coins
+    FROM referrals r
+    LEFT JOIN users ref_u ON ref_u.id = r.referrer_id
+    LEFT JOIN users new_u ON new_u.id = r.referred_user_id
+    ${where}
+    ORDER BY r.id DESC
+  `, params);
+
+  const pendingRow = await db.get("SELECT COUNT(*) as c FROM referrals WHERE status = 'pending'");
+  res.json({
+    referrals,
+    pendingCount: Number(pendingRow?.c || 0)
+  });
+});
+
+app.post('/api/admin/referrals/:id/approve', requireAuth, requireAdmin, async (req, res) => {
+  const ref = await db.get('SELECT * FROM referrals WHERE id = ?', [req.params.id]);
+  if (!ref) return res.status(404).json({ error: 'Referral not found' });
+  if (ref.status !== 'pending') return res.status(400).json({ error: 'Referral already processed' });
+
+  const reward = req.body.bonusCoins !== undefined && Number(req.body.bonusCoins) >= 0
+    ? Number(req.body.bonusCoins)
+    : Number(ref.bonus_coins || 50);
+  const note = req.body.adminNote || 'Approved by Admin';
+
+  await db.run(
+    "UPDATE referrals SET status = 'approved', bonus_coins = ?, admin_note = ?, processed_at = CURRENT_TIMESTAMP WHERE id = ?",
+    [reward, note, ref.id]
+  );
+
+  if (reward > 0) {
+    await db.run('UPDATE users SET coins = coins + ? WHERE id = ?', [reward, ref.referrer_id]);
+    await emitWalletUpdate(ref.referrer_id);
+  }
+
+  const referredUser = await db.get('SELECT username FROM users WHERE id = ?', [ref.referred_user_id]);
+  await createNotification({
+    targetRole: 'user',
+    targetUserId: ref.referrer_id,
+    type: 'referral_approved',
+    title: 'Referral Succeeded!',
+    message: `Your referral (${referredUser?.username || 'New Player'}) was approved! +₹${reward} credited to your wallet.`,
+    meta: { referralId: ref.id, bonusCoins: reward }
+  });
+
+  res.json({ ok: true, reward });
+});
+
+app.post('/api/admin/referrals/:id/reject', requireAuth, requireAdmin, async (req, res) => {
+  const ref = await db.get('SELECT * FROM referrals WHERE id = ?', [req.params.id]);
+  if (!ref) return res.status(404).json({ error: 'Referral not found' });
+  if (ref.status !== 'pending') return res.status(400).json({ error: 'Referral already processed' });
+
+  const note = req.body.adminNote || 'Rejected by Admin';
+  await db.run(
+    "UPDATE referrals SET status = 'rejected', admin_note = ?, processed_at = CURRENT_TIMESTAMP WHERE id = ?",
+    [note, ref.id]
+  );
+
+  await createNotification({
+    targetRole: 'user',
+    targetUserId: ref.referrer_id,
+    type: 'referral_rejected',
+    title: 'Referral Rejected',
+    message: `A pending referral (${ref.referral_code}) was not approved: ${note}`,
+    meta: { referralId: ref.id }
+  });
+
   res.json({ ok: true });
 });
 

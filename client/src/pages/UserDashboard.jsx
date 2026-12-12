@@ -163,10 +163,46 @@ export default function UserDashboard({ onSwitchToAdmin }) {
   const [redeeming, setRedeeming] = useState(false);
   const [showNotifCenter, setShowNotifCenter] = useState(false);
   const [accountSubPage, setAccountSubPage] = useState(null);
+  const [referralData, setReferralData] = useState({
+    inviteCode: '',
+    totalReferrals: 0,
+    approvedCount: 0,
+    pendingCount: 0,
+    totalCommissionEarned: 0,
+    referrals: []
+  });
+  const [customRefCode, setCustomRefCode] = useState('');
+  const [savingRefCode, setSavingRefCode] = useState(false);
 
   const loadData = () => {
     apiFetch('/api/games/configs').then((d) => setConfigs(d.configs || [])).catch(console.error);
     apiFetch('/api/notifications').then((d) => setNotifications(d.notifications || [])).catch(console.error);
+    apiFetch('/api/referrals/me')
+      .then((d) => {
+        setReferralData(d);
+        setCustomRefCode(d.inviteCode || '');
+      })
+      .catch(console.error);
+  };
+
+  const saveCustomReferralCode = async (e) => {
+    e.preventDefault();
+    if (!customRefCode.trim()) return;
+    setSavingRefCode(true);
+    try {
+      const res = await apiFetch('/api/referrals/code', {
+        method: 'PUT',
+        body: JSON.stringify({ code: customRefCode.trim() })
+      });
+      addToast('Referral ID Saved', res.message, 'success');
+      setReferralData((prev) => ({ ...prev, inviteCode: res.inviteCode }));
+      setCustomRefCode(res.inviteCode);
+      refreshUser();
+    } catch (err) {
+      addToast('Error', err.message, 'warning');
+    } finally {
+      setSavingRefCode(false);
+    }
   };
 
   useEffect(() => {
@@ -965,47 +1001,124 @@ export default function UserDashboard({ onSwitchToAdmin }) {
             className="text-white p-6 text-center bg-cover bg-center"
             style={{ backgroundImage: 'url(https://91appte.com/assets/png/promotionbg-1203267e.webp), linear-gradient(180deg, #f95959 0%, #ff9a8e 100%)' }}
           >
-            <div className="text-3xl font-black">0</div>
+            <div className="text-3xl font-black">₹{Number(referralData.totalCommissionEarned || 0).toFixed(2)}</div>
             <div className="inline-block bg-white text-[#f95959] text-xs font-bold px-3 py-1 rounded-full mt-2">
-              Yesterday's total commission
+              Total Referral Commission
             </div>
-            <div className="text-xs opacity-90 mt-2">Upgrade the level to increase commission income</div>
+            <div className="text-xs opacity-90 mt-2">Share your Referral ID — Admin approves &amp; credits rewards</div>
           </div>
           <div className="p-4 space-y-4">
             <div className="card-91 p-4 grid grid-cols-2 divide-x divide-slate-100 text-center text-xs">
               <div className="space-y-1.5 pr-2">
                 <div className="font-bold text-[#1e2637] mb-2">Direct subordinates</div>
-                <div className="text-base font-black text-[#1e2637]">0</div>
+                <div className="text-base font-black text-[#1e2637]">{referralData.totalReferrals}</div>
                 <div className="text-[#768096]">number of register</div>
-                <div className="text-base font-black text-[#18b660] pt-1">0</div>
-                <div className="text-[#768096]">Deposit number</div>
-                <div className="text-base font-black text-[#ff9c19] pt-1">0</div>
-                <div className="text-[#768096]">Deposit amount</div>
-                <div className="text-base font-black text-[#1e2637] pt-1">0</div>
-                <div className="text-[#768096]">Number of people making first deposit</div>
+                <div className="text-base font-black text-[#18b660] pt-1">{referralData.approvedCount}</div>
+                <div className="text-[#768096]">Successful referrals</div>
+                <div className="text-base font-black text-[#ff9c19] pt-1">{referralData.pendingCount}</div>
+                <div className="text-[#768096]">Pending approval</div>
               </div>
               <div className="space-y-1.5 pl-2">
-                <div className="font-bold text-[#1e2637] mb-2">Team subordinates</div>
-                <div className="text-base font-black text-[#1e2637]">0</div>
-                <div className="text-[#768096]">number of register</div>
-                <div className="text-base font-black text-[#18b660] pt-1">0</div>
-                <div className="text-[#768096]">Deposit number</div>
-                <div className="text-base font-black text-[#ff9c19] pt-1">0</div>
-                <div className="text-[#768096]">Deposit amount</div>
-                <div className="text-base font-black text-[#1e2637] pt-1">0</div>
-                <div className="text-[#768096]">Number of people making first deposit</div>
+                <div className="font-bold text-[#1e2637] mb-2">Referral Earnings</div>
+                <div className="text-base font-black text-[#18b660]">₹{Number(referralData.totalCommissionEarned || 0).toFixed(2)}</div>
+                <div className="text-[#768096]">Total approved bonus</div>
+                <div className="text-base font-black text-[#1e2637] pt-1">
+                  {referralData.referrals.filter((r) => Number(r.referred_total_deposited || 0) > 0).length}
+                </div>
+                <div className="text-[#768096]">Deposited referrals</div>
+                <div className="text-base font-black text-[#f95959] pt-1">{referralData.inviteCode || user?.invite_code || '—'}</div>
+                <div className="text-[#768096]">Your Referral ID</div>
               </div>
             </div>
 
-            <button
-              onClick={() => {
-                navigator.clipboard?.writeText(user?.invite_code || '91CLUB');
-                addToast('Copied', `Invitation code ${user?.invite_code || '91CLUB'} copied!`, 'success');
-              }}
-              className="w-full py-3 rounded-full coral-gradient text-white font-bold text-sm flex items-center justify-center gap-2 shadow"
-            >
-              <Copy className="w-4 h-4" /> Copy invitation code ({user?.invite_code || '91CLUB'})
-            </button>
+            {/* Create Custom Referral ID Card */}
+            <form onSubmit={saveCustomReferralCode} className="card-91 p-4 space-y-2.5">
+              <div className="font-bold text-sm text-[#1e2637]">Create Your Specific Referral ID</div>
+              <div className="text-[11px] text-[#768096]">Set a custom 4–16 character code (letters, numbers, underscore) for players to enter at registration.</div>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={customRefCode}
+                  onChange={(e) => setCustomRefCode(e.target.value.toUpperCase())}
+                  placeholder="e.g. SHIVANSH91"
+                  maxLength={16}
+                  className="flex-1 px-3.5 h-[38px] rounded-full bg-[#f7f8ff] border border-slate-200 text-xs font-mono font-bold text-[#1e2637] outline-none"
+                />
+                <button
+                  type="submit"
+                  disabled={savingRefCode}
+                  className="px-4 h-[38px] rounded-full coral-gradient text-white text-xs font-bold shrink-0 disabled:opacity-60"
+                >
+                  {savingRefCode ? 'Saving...' : 'Save ID'}
+                </button>
+              </div>
+            </form>
+
+            <div className="grid grid-cols-2 gap-2">
+              <button
+                onClick={() => {
+                  const code = referralData.inviteCode || user?.invite_code || '91CLUB';
+                  navigator.clipboard?.writeText(code);
+                  addToast('Copied', `Referral ID ${code} copied!`, 'success');
+                }}
+                className="py-3 rounded-full coral-gradient text-white font-bold text-xs flex items-center justify-center gap-1.5 shadow"
+              >
+                <Copy className="w-3.5 h-3.5" /> Copy ID ({referralData.inviteCode || user?.invite_code || '91CLUB'})
+              </button>
+              <button
+                onClick={() => {
+                  const code = referralData.inviteCode || user?.invite_code || '91CLUB';
+                  const url = `${window.location.origin}/?ref=${code}`;
+                  navigator.clipboard?.writeText(url);
+                  addToast('Copied', 'Invite link copied!', 'success');
+                }}
+                className="py-3 rounded-full bg-white border border-[#f95959] text-[#f95959] font-bold text-xs flex items-center justify-center gap-1.5"
+              >
+                <Copy className="w-3.5 h-3.5" /> Copy Invite Link
+              </button>
+            </div>
+
+            {/* Successful & Pending Referrals List */}
+            <div className="card-91 p-4 space-y-2.5">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-sm text-[#1e2637]">My Referrals ({referralData.referrals.length})</span>
+                <span className="text-[11px] font-bold text-[#18b660]">{referralData.approvedCount} Succeeded</span>
+              </div>
+              {referralData.referrals.length === 0 ? (
+                <div className="py-6 text-center text-xs text-[#768096]">
+                  No referrals yet. Share your Referral ID above!
+                </div>
+              ) : (
+                <div className="divide-y divide-slate-100">
+                  {referralData.referrals.map((r) => (
+                    <div key={r.id} className="py-2.5 flex items-center justify-between text-xs">
+                      <div>
+                        <div className="font-bold text-[#1e2637]">
+                          {r.referred_username} {r.referred_phone ? `(${r.referred_phone})` : ''}
+                        </div>
+                        <div className="text-[10px] text-[#768096]">
+                          Code: {r.referral_code} • Deposited: ₹{Number(r.referred_total_deposited || 0).toFixed(0)}
+                        </div>
+                      </div>
+                      <div className="text-right">
+                        <span
+                          className={`inline-block px-2 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                            r.status === 'approved'
+                              ? 'bg-emerald-50 text-[#18b660]'
+                              : r.status === 'rejected'
+                              ? 'bg-rose-50 text-[#fb5b5b]'
+                              : 'bg-amber-50 text-[#ff9c19]'
+                          }`}
+                        >
+                          {r.status === 'approved' ? 'Succeeded' : r.status}
+                        </span>
+                        <div className="text-[11px] font-bold text-[#1e2637] mt-0.5">+₹{Number(r.bonus_coins || 0)}</div>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <div className="card-91 divide-y divide-slate-100 text-sm">
               {[
