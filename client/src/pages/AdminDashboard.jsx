@@ -28,6 +28,7 @@ export default function AdminDashboard({ onSwitchToUser }) {
   const [notifications, setNotifications] = useState([]);
   const [transactions, setTransactions] = useState([]);
   const [txFilter, setTxFilter] = useState('pending');
+  const [txActionId, setTxActionId] = useState(null);
   const [paymentLinks, setPaymentLinks] = useState([]);
   const [users, setUsers] = useState([]);
   const [games, setGames] = useState([]);
@@ -166,15 +167,19 @@ export default function AdminDashboard({ onSwitchToUser }) {
   }, [socket, txFilter]);
 
   const handleTxAction = async (id, action) => {
+    if (txActionId) return;
+    setTxActionId(id);
     try {
       await apiFetch(`/api/admin/transactions/${id}/${action}`, {
         method: 'POST',
         body: JSON.stringify({ adminNote: action === 'approve' ? 'Verified & Approved' : 'Rejected by Admin' })
       });
       addToast('Updated', `Transaction #${id} ${action}d`, 'success');
-      loadAll();
+      await loadAll();
     } catch (err) {
       addToast('Error', err.message, 'warning');
+    } finally {
+      setTxActionId(null);
     }
   };
 
@@ -459,14 +464,16 @@ export default function AdminDashboard({ onSwitchToUser }) {
                         {tx.status === 'pending' && (
                           <div className="inline-flex gap-2">
                             <button
+                              disabled={txActionId === tx.id}
                               onClick={() => handleTxAction(tx.id, 'approve')}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold hover:bg-emerald-400"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-emerald-500 text-slate-950 text-xs font-bold hover:bg-emerald-400 disabled:opacity-50"
                             >
-                              <Check className="w-3.5 h-3.5" /> Approve
+                              <Check className="w-3.5 h-3.5" /> {txActionId === tx.id ? 'Processing...' : 'Approve'}
                             </button>
                             <button
+                              disabled={txActionId === tx.id}
                               onClick={() => handleTxAction(tx.id, 'reject')}
-                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-300 text-xs font-bold hover:bg-rose-500/30"
+                              className="inline-flex items-center gap-1 px-3 py-1.5 rounded-lg bg-rose-500/20 border border-rose-500/40 text-rose-300 text-xs font-bold hover:bg-rose-500/30 disabled:opacity-50"
                             >
                               <X className="w-3.5 h-3.5" /> Reject
                             </button>

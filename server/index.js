@@ -1098,7 +1098,7 @@ app.post('/api/admin/transactions/:id/approve', requireAuth, requireAdmin, async
     });
   }
 
-  (await db.run("UPDATE transactions SET status = 'approved', admin_note = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [adminNote, tx.id]));
+  (await db.run("UPDATE transactions SET status = 'approved', admin_note = ?, processed_at = CURRENT_TIMESTAMP WHERE id = ?", [adminNote, tx.id]));
 
   res.json({ ok: true });
 });
@@ -1124,7 +1124,7 @@ app.post('/api/admin/transactions/:id/reject', requireAuth, requireAdmin, async 
     message: `Your ${tx.type} of ${tx.amount} coins was rejected. Reason: ${adminNote}`
   });
 
-  (await db.run("UPDATE transactions SET status = 'rejected', admin_note = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [adminNote, tx.id]));
+  (await db.run("UPDATE transactions SET status = 'rejected', admin_note = ?, processed_at = CURRENT_TIMESTAMP WHERE id = ?", [adminNote, tx.id]));
 
   res.json({ ok: true });
 });
@@ -1160,7 +1160,7 @@ app.put('/api/admin/payment-links/:id', requireAuth, requireAdmin, async (req, r
   (await db.run(`
     UPDATE payment_links
     SET title = ?, type = ?, account_or_url = ?, qr_url = ?, instructions = ?,
-        min_amount = ?, max_amount = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP
+        min_amount = ?, max_amount = ?, is_active = ?
     WHERE id = ?
   `, [title,
     type,
