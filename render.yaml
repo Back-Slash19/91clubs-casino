@@ -1,0 +1,21 @@
+services:
+  - type: web
+    name: casino-platform-api
+    runtime: node
+    rootDir: server
+    buildCommand: npm install
+    startCommand: npm start
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_VERSION
+        value: 22.14.0
+      - key: JWT_SECRET
+        generateValue: true
+      - key: DB_PATH
+        value: /var/data/casino.db
+      - key: CLIENT_ORIGIN
+        sync: false
+    disk:
+      name: casino-sqlite-data
+      mountPath: /var/data
+      sizeGB: 1
