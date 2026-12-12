@@ -417,15 +417,21 @@ async function seedDefaults() {
     await db.run('INSERT INTO promo_codes (code, bonus_coins, max_uses, is_active) VALUES (?, ?, ?, 1) ON CONFLICT DO NOTHING', ['VIP100', 100, 200]);
   }
 
+  const adminUser = (process.env.ADMIN_USERNAME || 'admin').trim();
+  const adminEmail = (process.env.ADMIN_EMAIL || 'admin@91clubs.xyz').trim().toLowerCase();
+  const adminPass = process.env.ADMIN_PASSWORD;
   const adminExists = await db.get('SELECT id FROM users WHERE role = ?', ['admin']);
   if (!adminExists) {
-    const adminUser = process.env.ADMIN_USERNAME || 'admin';
-    const adminEmail = process.env.ADMIN_EMAIL || 'admin@91clubs.xyz';
-    const adminPass = process.env.ADMIN_PASSWORD || 'admin123';
-    const adminHash = bcrypt.hashSync(adminPass, 10);
+    const adminHash = bcrypt.hashSync(adminPass || 'admin123', 10);
     await db.run(
       'INSERT INTO users (username, email, password_hash, role, coins, status) VALUES (?, ?, ?, ?, ?, ?)',
       [adminUser, adminEmail, adminHash, 'admin', 1000000, 'active']
+    );
+  } else if (adminPass) {
+    const adminHash = bcrypt.hashSync(adminPass, 10);
+    await db.run(
+      'UPDATE users SET username = ?, email = ?, password_hash = ? WHERE id = ?',
+      [adminUser, adminEmail, adminHash, adminExists.id]
     );
   }
 
