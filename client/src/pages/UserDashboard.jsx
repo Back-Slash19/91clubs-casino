@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   Home,
   Gift,
@@ -173,6 +173,44 @@ export default function UserDashboard({ onSwitchToAdmin }) {
   });
   const [customRefCode, setCustomRefCode] = useState('');
   const [savingRefCode, setSavingRefCode] = useState(false);
+
+  const isPopRef = useRef(false);
+  const lastRouteRef = useRef('home||||false');
+
+  useEffect(() => {
+    window.history.replaceState(
+      { navTab: 'home', activeGame: null, walletView: null, accountSubPage: null, vipOpen: false },
+      ''
+    );
+    const onPop = (e) => {
+      const st = e.state;
+      if (!st || typeof st.navTab !== 'string') return;
+      isPopRef.current = true;
+      setNavTab(st.navTab);
+      setActiveGame(st.activeGame || null);
+      setWalletView(st.walletView || null);
+      setAccountSubPage(st.accountSubPage || null);
+      setVipOpen(Boolean(st.vipOpen));
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  useEffect(() => {
+    const routeKey = `${navTab}|${activeGame || ''}|${walletView || ''}|${accountSubPage || ''}|${Boolean(vipOpen)}`;
+    if (isPopRef.current) {
+      isPopRef.current = false;
+      lastRouteRef.current = routeKey;
+      return;
+    }
+    if (routeKey !== lastRouteRef.current) {
+      lastRouteRef.current = routeKey;
+      window.history.pushState(
+        { navTab, activeGame, walletView, accountSubPage, vipOpen },
+        ''
+      );
+    }
+  }, [navTab, activeGame, walletView, accountSubPage, vipOpen]);
 
   const loadData = () => {
     apiFetch('/api/games/configs').then((d) => setConfigs(d.configs || [])).catch(console.error);

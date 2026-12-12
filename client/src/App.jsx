@@ -18,8 +18,9 @@ function RootRouter() {
 
   if (loading) {
     return (
-      <div className="min-h-screen flex items-center justify-center bg-[#090d16] text-amber-400 font-semibold">
-        Loading RoyalVegas...
+      <div className="min-h-screen flex flex-col items-center justify-center bg-[#f7f8ff] gap-3">
+        <img src="https://91appte.com/logo.png" alt="91CLUB" className="h-9 object-contain" />
+        <div className="w-6 h-6 border-2 border-[#f95959]/30 border-t-[#f95959] rounded-full animate-spin" />
       </div>
     );
   }

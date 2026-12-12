@@ -231,9 +231,9 @@ app.post('/api/wallet/deposit', requireAuth, async (req, res) => {
   }
 
   const info = (await db.run(`
-    INSERT INTO transactions (user_id, type, amount, payment_method_id, payment_method_name, reference_id, user_note, status)
-    VALUES (?, 'deposit', ?, ?, ?, ?, ?, 'pending')
-  `, [req.user.id, amt, method.id, method.title, String(referenceId).trim(), String(userNote || '').trim()]));
+    INSERT INTO transactions (user_id, type, amount, payment_method_name, reference_id, payout_details, status)
+    VALUES (?, 'deposit', ?, ?, ?, ?, 'pending')
+  `, [req.user.id, amt, method.title, String(referenceId).trim(), String(userNote || '').trim()]));
 
   const tx = (await db.get('SELECT * FROM transactions WHERE id = ?', [info.lastInsertRowid]));
 
@@ -278,9 +278,9 @@ app.post('/api/wallet/withdraw', requireAuth, async (req, res) => {
   // Deduct coins immediately into escrow
   (await db.run('UPDATE users SET coins = coins - ? WHERE id = ?', [amt, req.user.id]));
   const info = (await db.run(`
-    INSERT INTO transactions (user_id, type, amount, payment_method_name, reference_id, user_note, status)
+    INSERT INTO transactions (user_id, type, amount, payment_method_name, reference_id, payout_details, status)
     VALUES (?, 'withdraw', ?, 'User Payout', ?, ?, 'pending')
-  `, [req.user.id, amt, String(payoutDetails).trim(), String(userNote || '').trim()]));
+  `, [req.user.id, amt, String(payoutDetails).trim(), String(payoutDetails).trim()]));
 
   const tx = (await db.get('SELECT * FROM transactions WHERE id = ?', [info.lastInsertRowid]));
   await emitWalletUpdate(req.user.id);
@@ -1606,6 +1606,14 @@ app.post('/api/admin/referrals/:id/reject', requireAuth, requireAdmin, async (re
   });
 
   res.json({ ok: true });
+});
+
+// Global Express error handler so async route errors never hang
+app.use((err, _req, res, _next) => {
+  console.error('Express error:', err?.message || err);
+  if (!res.headersSent) {
+    res.status(500).json({ error: err?.message || 'Internal server error' });
+  }
 });
 
 // Start Live Game Loops

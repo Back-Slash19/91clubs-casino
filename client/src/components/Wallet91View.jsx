@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import {
   ChevronLeft,
   ChevronRight,
@@ -150,6 +150,33 @@ export default function Wallet91View({ initialSubView = 'wallet', onBack }) {
     setSubView(initialSubView);
   }, [initialSubView]);
 
+  const isWalletPopRef = useRef(false);
+  const lastSubViewRef = useRef(initialSubView);
+
+  useEffect(() => {
+    const onPop = (e) => {
+      if (e.state && typeof e.state.walletSubView === 'string') {
+        isWalletPopRef.current = true;
+        setSubView(e.state.walletSubView);
+      }
+    };
+    window.addEventListener('popstate', onPop);
+    return () => window.removeEventListener('popstate', onPop);
+  }, []);
+
+  useEffect(() => {
+    if (isWalletPopRef.current) {
+      isWalletPopRef.current = false;
+      lastSubViewRef.current = subView;
+      return;
+    }
+    if (subView !== lastSubViewRef.current) {
+      lastSubViewRef.current = subView;
+      const cur = window.history.state || {};
+      window.history.pushState({ ...cur, walletSubView: subView }, '');
+    }
+  }, [subView]);
+
   useEffect(() => {
     if (subView !== 'deposit_cashier') return;
     const t = setInterval(() => {
@@ -235,6 +262,7 @@ export default function Wallet91View({ initialSubView = 'wallet', onBack }) {
     } catch (err) {
       setShowConfirmModal(false);
       setError(err.message);
+      addToast('Deposit Failed', err.message, 'warning');
     } finally {
       setSubmitting(false);
     }
