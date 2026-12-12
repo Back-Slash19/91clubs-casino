@@ -403,7 +403,7 @@ export default function UserDashboard({ onSwitchToAdmin }) {
          ==================================================================== */}
       {navTab === 'home' && (
         <>
-          <header className="h-[49px] bg-white px-3 flex items-center justify-between sticky top-0 z-30">
+          <header className="fixed top-0 left-1/2 -translate-x-1/2 w-full max-w-[400px] h-[49px] bg-white px-3 flex items-center justify-between z-40 shadow-[0_1px_6px_rgba(0,0,0,0.04)]">
             <img src="https://91appte.com/logo.png" alt="91CLUB" className="h-7 object-contain" />
             <div className="flex items-center gap-2">
               {user?.role === 'admin' && (
@@ -420,7 +420,7 @@ export default function UserDashboard({ onSwitchToAdmin }) {
             </div>
           </header>
 
-          <div className="px-3 pt-2 space-y-3">
+          <div className="px-3 pt-[56px] space-y-3">
             {/* Flush Announcement Ticker */}
             <div className="px-1 py-1 flex items-center gap-2">
               <Volume2 className="w-4 h-4 text-[#f95959] shrink-0" />

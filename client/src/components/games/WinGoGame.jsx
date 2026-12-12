@@ -191,27 +191,26 @@ export default function WinGoGame({ onBack, onOpenWallet }) {
 
   return (
     <div className="app-shell pb-10 bg-[#f7f8ff]">
-      {/* Seamless Curved Coral Header + Backdrop */}
-      <div className="coral-gradient rounded-b-[28px] pb-28">
-        <div className="text-white px-3 pt-3 pb-2 flex items-center justify-between">
-          <button onClick={onBack} className="p-1 text-white">
-            <ChevronLeft className="w-6 h-6" />
+      {/* Fixed 91CLUB Coral Header + Seamless Curved Backdrop */}
+      <div className="fixed top-0 left-1/2 -translate-x-1/2 w-full max-w-[400px] coral-gradient text-white px-3 h-[46px] flex items-center justify-between z-40">
+        <button onClick={onBack} className="p-1 text-white">
+          <ChevronLeft className="w-6 h-6" />
+        </button>
+        <img src="https://91appte.com/logo2.png" alt="91CLUB" className="h-6 object-contain" />
+        <div className="flex items-center gap-3">
+          <button onClick={() => addToast('Customer Service', '24/7 Win Go Support Online', 'info')}>
+            <img src="https://91appte.com/assets/png/kefu-b361c42f.webp" alt="Support" className="w-6 h-6 object-contain" />
           </button>
-          <img src="https://91appte.com/logo2.png" alt="91CLUB" className="h-6 object-contain" />
-          <div className="flex items-center gap-3">
-            <button onClick={() => addToast('Customer Service', '24/7 Win Go Support Online', 'info')}>
-              <img src="https://91appte.com/assets/png/kefu-b361c42f.webp" alt="Support" className="w-6 h-6 object-contain" />
-            </button>
-            <button onClick={() => setSoundOn((s) => !s)} title={soundOn ? 'Mute Sound' : 'Enable Sound'}>
-              <img
-                src={soundOn ? 'https://91appte.com/assets/png/voice-62dbf38c.webp' : 'https://91appte.com/assets/png/voice-off-633f5ccc.webp'}
-                alt="Sound"
-                className="w-6 h-6 object-contain"
-              />
-            </button>
-          </div>
+          <button onClick={() => setSoundOn((s) => !s)} title={soundOn ? 'Mute Sound' : 'Enable Sound'}>
+            <img
+              src={soundOn ? 'https://91appte.com/assets/png/voice-62dbf38c.webp' : 'https://91appte.com/assets/png/voice-off-633f5ccc.webp'}
+              alt="Sound"
+              className="w-6 h-6 object-contain"
+            />
+          </button>
         </div>
       </div>
+      <div className="coral-gradient rounded-b-[28px] pt-[50px] pb-28" />
 
       {/* Wallet Balance Card (#f6f6f6 + wave background) */}
       <div className="px-3 -mt-26 space-y-3">
