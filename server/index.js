@@ -26,7 +26,7 @@ import {
   calcMotoRacePayout
 } from './gameEngine.js';
 
-initDatabase();
+await initDatabase();
 
 const allowedOrigins = process.env.CLIENT_ORIGIN
   ? process.env.CLIENT_ORIGIN.split(',').map((s) => s.trim()).filter(Boolean)
@@ -67,19 +67,17 @@ io.on('connection', (socket) => {
   });
 });
 
-function emitWalletUpdate(userId) {
-  const row = db.prepare('SELECT coins FROM users WHERE id = ?').get(userId);
+async function emitWalletUpdate(userId) {
+  const row = (await db.get('SELECT coins FROM users WHERE id = ?', [userId]));
   if (row) {
     io.to(`user:${userId}`).emit('wallet:update', { coins: row.coins });
   }
 }
 
-function createNotification({ targetRole, targetUserId = null, type, title, message, meta = {} }) {
-  const info = db.prepare(
-    'INSERT INTO notifications (target_role, target_user_id, type, title, message, meta_json) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run(targetRole, targetUserId, type, title, message, JSON.stringify(meta));
+async function createNotification({ targetRole, targetUserId = null, type, title, message, meta = {} }) {
+  const info = (await db.run('INSERT INTO notifications (target_role, target_user_id, type, title, message, meta_json) VALUES (?, ?, ?, ?, ?, ?)', [targetRole, targetUserId, type, title, message, JSON.stringify(meta)]));
 
-  const notif = db.prepare('SELECT * FROM notifications WHERE id = ?').get(info.lastInsertRowid);
+  const notif = (await db.get('SELECT * FROM notifications WHERE id = ?', [info.lastInsertRowid]));
   if (targetRole === 'admin') {
     io.to('admin').emit('admin:notification', notif);
   } else if (targetUserId) {
@@ -91,7 +89,7 @@ function createNotification({ targetRole, targetUserId = null, type, title, mess
 // ============================================================================
 // Auth Routes
 // ============================================================================
-app.post('/api/auth/register', (req, res) => {
+app.post('/api/auth/register', async (req, res) => {
   const { username, email, phone, password, inviteCode } = req.body;
   if (!password || (!phone && !email && !username)) {
     return res.status(400).json({ error: 'Phone number or email and password are required' });
@@ -103,40 +101,32 @@ app.post('/api/auth/register', (req, res) => {
   const cleanUser = username ? String(username).trim() : `MEM${Math.random().toString(36).slice(2, 9).toUpperCase()}`;
   const cleanEmail = email ? String(email).trim().toLowerCase() : `${cleanPhone || cleanUser}@91club.local`;
 
-  const existing = db.prepare(
-    'SELECT id FROM users WHERE username = ? OR email = ? OR (phone IS NOT NULL AND phone = ?)'
-  ).get(cleanUser, cleanEmail, cleanPhone || '');
+  const existing = (await db.get('SELECT id FROM users WHERE username = ? OR email = ? OR (phone IS NOT NULL AND phone = ?)', [cleanUser, cleanEmail, cleanPhone || '']));
   if (existing) {
     return res.status(409).json({ error: 'Account with this phone, username, or email already exists' });
   }
 
   const hash = bcrypt.hashSync(password, 10);
-  const settings = getPlatformSettings();
+  const settings = await getPlatformSettings();
   const bonus = settings.joining_bonus_coins;
   const winRate = settings.new_user_win_rate;
   const myInviteCode = String(Math.floor(100000000000 + Math.random() * 900000000000));
 
-  const info = db.prepare(
-    'INSERT INTO users (username, email, phone, invite_code, password_hash, role, coins, status, win_rate_override, joining_bonus_received) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)'
-  ).run(cleanUser, cleanEmail, cleanPhone, myInviteCode, hash, 'user', bonus, 'active', winRate, bonus);
+  const info = (await db.run('INSERT INTO users (username, email, phone, invite_code, password_hash, role, coins, status, win_rate_override, joining_bonus_received) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)', [cleanUser, cleanEmail, cleanPhone, myInviteCode, hash, 'user', bonus, 'active', winRate, bonus]));
 
-  const user = db.prepare(
-    'SELECT id, username, email, phone, invite_code, role, coins, status, win_rate_override, max_bet, joining_bonus_received, total_wagered, total_deposited, created_at FROM users WHERE id = ?'
-  ).get(info.lastInsertRowid);
+  const user = (await db.get('SELECT id, username, email, phone, invite_code, role, coins, status, win_rate_override, max_bet, joining_bonus_received, total_wagered, total_deposited, created_at FROM users WHERE id = ?', [info.lastInsertRowid]));
 
   const token = signToken(user);
   res.status(201).json({ token, user });
 });
 
-app.post('/api/auth/login', (req, res) => {
+app.post('/api/auth/login', async (req, res) => {
   const { identifier, password } = req.body;
   if (!identifier || !password) {
     return res.status(400).json({ error: 'Phone/email and password are required' });
   }
   const clean = String(identifier).trim();
-  const user = db.prepare(
-    'SELECT * FROM users WHERE username = ? OR email = ? OR phone = ?'
-  ).get(clean, clean.toLowerCase(), clean);
+  const user = (await db.get('SELECT * FROM users WHERE username = ? OR email = ? OR phone = ?', [clean, clean.toLowerCase(), clean]));
   if (!user || !bcrypt.compareSync(password, user.password_hash)) {
     return res.status(401).json({ error: 'Invalid credentials' });
   }
@@ -149,8 +139,8 @@ app.post('/api/auth/login', (req, res) => {
   res.json({ token, user: safeUser });
 });
 
-function getWithdrawalEligibility(user) {
-  const settings = getPlatformSettings();
+async function getWithdrawalEligibility(user) {
+  const settings = await getPlatformSettings();
   const bonusRequired = Number(user.joining_bonus_received || 0);
   const wagered = Number(user.total_wagered || 0);
   const deposited = Number(user.total_deposited || 0);
@@ -171,26 +161,24 @@ function getWithdrawalEligibility(user) {
   };
 }
 
-app.get('/api/auth/me', requireAuth, (req, res) => {
-  res.json({ user: req.user, eligibility: getWithdrawalEligibility(req.user) });
+app.get('/api/auth/me', requireAuth, async (req, res) => {
+  res.json({ user: req.user, eligibility: await getWithdrawalEligibility(req.user) });
 });
 
-app.get('/api/wallet/eligibility', requireAuth, (req, res) => {
-  res.json({ eligibility: getWithdrawalEligibility(req.user) });
+app.get('/api/wallet/eligibility', requireAuth, async (req, res) => {
+  res.json({ eligibility: await getWithdrawalEligibility(req.user) });
 });
 
 // ============================================================================
 // Public / User Routes: Payment Links, Wallet, Notifications, History
 // ============================================================================
-app.get('/api/payment-links', requireAuth, (req, res) => {
-  const links = db.prepare('SELECT * FROM payment_links WHERE is_active = 1 ORDER BY id DESC').all();
+app.get('/api/payment-links', requireAuth, async (req, res) => {
+  const links = (await db.all('SELECT * FROM payment_links WHERE is_active = 1 ORDER BY id DESC'));
   res.json({ links });
 });
 
-app.get('/api/games/configs', requireAuth, (req, res) => {
-  const rows = db.prepare(
-    'SELECT game_key, display_name, is_enabled, min_bet, max_bet, custom_params FROM game_configs'
-  ).all();
+app.get('/api/games/configs', requireAuth, async (req, res) => {
+  const rows = (await db.all('SELECT game_key, display_name, is_enabled, min_bet, max_bet, custom_params FROM game_configs'));
   const configs = rows.map((r) => ({
     ...r,
     is_enabled: Boolean(r.is_enabled),
@@ -199,7 +187,7 @@ app.get('/api/games/configs', requireAuth, (req, res) => {
   res.json({ configs });
 });
 
-app.post('/api/wallet/deposit', requireAuth, (req, res) => {
+app.post('/api/wallet/deposit', requireAuth, async (req, res) => {
   if (req.user.status === 'suspended') {
     return res.status(403).json({ error: 'Account suspended. Contact support.' });
   }
@@ -208,7 +196,7 @@ app.post('/api/wallet/deposit', requireAuth, (req, res) => {
   if (!amt || amt <= 0) {
     return res.status(400).json({ error: 'Enter a valid deposit amount' });
   }
-  const method = db.prepare('SELECT * FROM payment_links WHERE id = ? AND is_active = 1').get(paymentMethodId);
+  const method = (await db.get('SELECT * FROM payment_links WHERE id = ? AND is_active = 1', [paymentMethodId]));
   if (!method) {
     return res.status(404).json({ error: 'Selected payment method is not available' });
   }
@@ -219,14 +207,14 @@ app.post('/api/wallet/deposit', requireAuth, (req, res) => {
     return res.status(400).json({ error: 'Please enter a valid UTR / Transaction Reference ID' });
   }
 
-  const info = db.prepare(`
+  const info = (await db.run(`
     INSERT INTO transactions (user_id, type, amount, payment_method_id, payment_method_name, reference_id, user_note, status)
     VALUES (?, 'deposit', ?, ?, ?, ?, ?, 'pending')
-  `).run(req.user.id, amt, method.id, method.title, String(referenceId).trim(), String(userNote || '').trim());
+  `, [req.user.id, amt, method.id, method.title, String(referenceId).trim(), String(userNote || '').trim()]));
 
-  const tx = db.prepare('SELECT * FROM transactions WHERE id = ?').get(info.lastInsertRowid);
+  const tx = (await db.get('SELECT * FROM transactions WHERE id = ?', [info.lastInsertRowid]));
 
-  createNotification({
+  await createNotification({
     targetRole: 'admin',
     type: 'deposit_request',
     title: 'New Deposit Request',
@@ -237,11 +225,11 @@ app.post('/api/wallet/deposit', requireAuth, (req, res) => {
   res.status(201).json({ transaction: tx, message: 'Deposit request submitted. Admin will verify and credit your coins.' });
 });
 
-app.post('/api/wallet/withdraw', requireAuth, (req, res) => {
+app.post('/api/wallet/withdraw', requireAuth, async (req, res) => {
   if (req.user.status === 'suspended') {
     return res.status(403).json({ error: 'Account suspended. Contact support.' });
   }
-  const elig = getWithdrawalEligibility(req.user);
+  const elig = await getWithdrawalEligibility(req.user);
   if (!elig.wagerComplete) {
     return res.status(400).json({
       error: `Play your full joining bonus (${elig.joining_bonus_received} coins) first. Remaining to wager: ${elig.remaining_wager} coins.`
@@ -265,16 +253,16 @@ app.post('/api/wallet/withdraw', requireAuth, (req, res) => {
   }
 
   // Deduct coins immediately into escrow
-  db.prepare('UPDATE users SET coins = coins - ? WHERE id = ?').run(amt, req.user.id);
-  const info = db.prepare(`
+  (await db.run('UPDATE users SET coins = coins - ? WHERE id = ?', [amt, req.user.id]));
+  const info = (await db.run(`
     INSERT INTO transactions (user_id, type, amount, payment_method_name, reference_id, user_note, status)
     VALUES (?, 'withdraw', ?, 'User Payout', ?, ?, 'pending')
-  `).run(req.user.id, amt, String(payoutDetails).trim(), String(userNote || '').trim());
+  `, [req.user.id, amt, String(payoutDetails).trim(), String(userNote || '').trim()]));
 
-  const tx = db.prepare('SELECT * FROM transactions WHERE id = ?').get(info.lastInsertRowid);
-  emitWalletUpdate(req.user.id);
+  const tx = (await db.get('SELECT * FROM transactions WHERE id = ?', [info.lastInsertRowid]));
+  await emitWalletUpdate(req.user.id);
 
-  createNotification({
+  await createNotification({
     targetRole: 'admin',
     type: 'withdraw_request',
     title: 'New Withdrawal Request',
@@ -285,34 +273,28 @@ app.post('/api/wallet/withdraw', requireAuth, (req, res) => {
   res.status(201).json({ transaction: tx, message: 'Withdrawal request submitted for admin approval.' });
 });
 
-app.get('/api/wallet/transactions', requireAuth, (req, res) => {
-  const transactions = db.prepare(
-    'SELECT * FROM transactions WHERE user_id = ? ORDER BY id DESC LIMIT 50'
-  ).all(req.user.id);
+app.get('/api/wallet/transactions', requireAuth, async (req, res) => {
+  const transactions = (await db.all('SELECT * FROM transactions WHERE user_id = ? ORDER BY id DESC LIMIT 50', [req.user.id]));
   res.json({ transactions });
 });
 
-app.get('/api/notifications', requireAuth, (req, res) => {
-  const notifications = db.prepare(
-    "SELECT * FROM notifications WHERE target_role = 'user' AND (target_user_id = ? OR target_user_id IS NULL) ORDER BY id DESC LIMIT 40"
-  ).all(req.user.id);
+app.get('/api/notifications', requireAuth, async (req, res) => {
+  const notifications = (await db.all("SELECT * FROM notifications WHERE target_role = 'user' AND (target_user_id = ? OR target_user_id IS NULL) ORDER BY id DESC LIMIT 40", [req.user.id]));
   res.json({ notifications });
 });
 
-app.post('/api/notifications/read', requireAuth, (req, res) => {
-  db.prepare("UPDATE notifications SET is_read = 1 WHERE target_role = 'user' AND (target_user_id = ? OR target_user_id IS NULL)").run(req.user.id);
+app.post('/api/notifications/read', requireAuth, async (req, res) => {
+  (await db.run("UPDATE notifications SET is_read = 1 WHERE target_role = 'user' AND (target_user_id = ? OR target_user_id IS NULL)", [req.user.id]));
   res.json({ ok: true });
 });
 
-app.get('/api/games/history', requireAuth, (req, res) => {
-  const bets = db.prepare('SELECT * FROM bets WHERE user_id = ? ORDER BY id DESC LIMIT 50').all(req.user.id);
+app.get('/api/games/history', requireAuth, async (req, res) => {
+  const bets = (await db.all('SELECT * FROM bets WHERE user_id = ? ORDER BY id DESC LIMIT 50', [req.user.id]));
   res.json({ bets });
 });
 
-app.get('/api/games/rounds/:gameKey', requireAuth, (req, res) => {
-  const rounds = db.prepare(
-    'SELECT id, game_key, round_code, result_json, created_at FROM game_rounds WHERE game_key = ? ORDER BY id DESC LIMIT 20'
-  ).all(req.params.gameKey);
+app.get('/api/games/rounds/:gameKey', requireAuth, async (req, res) => {
+  const rounds = (await db.all('SELECT id, game_key, round_code, result_json, created_at FROM game_rounds WHERE game_key = ? ORDER BY id DESC LIMIT 20', [req.params.gameKey]));
   res.json({
     rounds: rounds.map((r) => ({ ...r, result: JSON.parse(r.result_json) }))
   });
@@ -321,11 +303,11 @@ app.get('/api/games/rounds/:gameKey', requireAuth, (req, res) => {
 // ============================================================================
 // Helper: Validate Bet
 // ============================================================================
-function validateAndDeductBet(user, gameKey, rawAmount) {
+async function validateAndDeductBet(user, gameKey, rawAmount) {
   if (user.status !== 'active') {
     return { error: 'Account is not active for betting', status: 403 };
   }
-  const cfg = getGameConfig(gameKey);
+  const cfg = await getGameConfig(gameKey);
   if (!cfg || !cfg.is_enabled) {
     return { error: 'This game is currently disabled by Admin', status: 403 };
   }
@@ -337,25 +319,25 @@ function validateAndDeductBet(user, gameKey, rawAmount) {
   if (amount < cfg.min_bet || amount > effectiveMax) {
     return { error: `Bet must be between ${cfg.min_bet} and ${effectiveMax} coins`, status: 400 };
   }
-  const freshUser = db.prepare('SELECT * FROM users WHERE id = ?').get(user.id);
+  const freshUser = (await db.get('SELECT * FROM users WHERE id = ?', [user.id]));
   if (freshUser.coins < amount) {
     return { error: 'Insufficient coins', status: 400 };
   }
-  db.prepare('UPDATE users SET coins = coins - ?, total_wagered = total_wagered + ? WHERE id = ?').run(amount, amount, user.id);
-  emitWalletUpdate(user.id);
+  (await db.run('UPDATE users SET coins = coins - ?, total_wagered = total_wagered + ? WHERE id = ?', [amount, amount, user.id]));
+  await emitWalletUpdate(user.id);
   return { cfg, amount, freshUser };
 }
 
-function recordBet({ userId, gameKey, roundCode = '', betAmount, payout, choice, outcome, status }) {
+async function recordBet({ userId, gameKey, roundCode = '', betAmount, payout, choice, outcome, status }) {
   if (payout > 0) {
-    db.prepare('UPDATE users SET coins = coins + ? WHERE id = ?').run(payout, userId);
-    emitWalletUpdate(userId);
+    (await db.run('UPDATE users SET coins = coins + ? WHERE id = ?', [payout, userId]));
+    await emitWalletUpdate(userId);
   }
   const netProfit = Number((payout - betAmount).toFixed(2));
-  db.prepare(`
+  (await db.run(`
     INSERT INTO bets (user_id, game_key, round_code, bet_amount, payout, net_profit, choice_json, outcome_json, status)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(userId, gameKey, roundCode, betAmount, payout, netProfit, JSON.stringify(choice), JSON.stringify(outcome), status);
+  `, [userId, gameKey, roundCode, betAmount, payout, netProfit, JSON.stringify(choice), JSON.stringify(outcome), status]));
 }
 
 // ============================================================================
@@ -387,7 +369,7 @@ function getTodayYMD() {
   return { now, ymd: `${yyyy}${mm}${dd}` };
 }
 
-function generateSeriesPeriod(seriesKey, durationSeconds = null) {
+async function generateSeriesPeriod(seriesKey, durationSeconds = null) {
   const gameCode = GAME_SERIES_CODES[seriesKey] || '10000';
   const { now, ymd } = getTodayYMD();
   const prefix = `${ymd}${gameCode}`;
@@ -403,9 +385,10 @@ function generateSeriesPeriod(seriesKey, durationSeconds = null) {
 
   let current = dailySerialCounters.get(prefix);
   if (current === undefined) {
-    const row = db
-      .prepare('SELECT round_code FROM game_rounds WHERE round_code LIKE ? ORDER BY id DESC LIMIT 1')
-      .get(`${prefix}%`);
+    const row = await db.get(
+      'SELECT round_code FROM game_rounds WHERE round_code LIKE ? ORDER BY id DESC LIMIT 1',
+      [`${prefix}%`]
+    );
     if (row && row.round_code && row.round_code.startsWith(prefix)) {
       const tail = Number(row.round_code.slice(prefix.length));
       current = Number.isFinite(tail) ? tail : 0;
@@ -426,20 +409,22 @@ const WINGO_VARIANTS = {
 };
 
 const colorStates = Object.fromEntries(
-  Object.entries(WINGO_VARIANTS).map(([v, dur]) => [
-    v,
-    {
-      variant: v,
-      duration: dur,
-      roundCode: generateSeriesPeriod(`wingo_${v}`, dur),
-      secondsLeft: dur,
-      bets: []
-    }
-  ])
+  await Promise.all(
+    Object.entries(WINGO_VARIANTS).map(async ([v, dur]) => [
+      v,
+      {
+        variant: v,
+        duration: dur,
+        roundCode: await generateSeriesPeriod(`wingo_${v}`, dur),
+        secondsLeft: dur,
+        bets: []
+      }
+    ])
+  )
 );
 
 function startColorPredictionLoop() {
-  setInterval(() => {
+  setInterval(async () => {
     for (const [v, st] of Object.entries(colorStates)) {
       st.secondsLeft -= 1;
       io.emit('color:tick', {
@@ -450,7 +435,7 @@ function startColorPredictionLoop() {
       });
 
       if (st.secondsLeft <= 0) {
-        const result = resolveColorPredictionResult(
+        const result = await resolveColorPredictionResult(
           st.bets.map((b) => ({
             choice: { betType: b.betType, value: b.value },
             amount: b.amount,
@@ -460,9 +445,7 @@ function startColorPredictionLoop() {
           st.roundCode
         );
 
-        db.prepare(
-          'INSERT INTO game_rounds (game_key, round_code, result_json, source) VALUES (?, ?, ?, ?)'
-        ).run(`color_prediction_${v}`, st.roundCode, JSON.stringify(result), result.source);
+        (await db.run('INSERT INTO game_rounds (game_key, round_code, result_json, source) VALUES (?, ?, ?, ?)', [`color_prediction_${v}`, st.roundCode, JSON.stringify(result), result.source]));
 
         for (const b of st.bets) {
           const payout = calcColorPredictionPayout(
@@ -472,7 +455,7 @@ function startColorPredictionLoop() {
             result.colors
           );
           const status = payout > 0 ? 'won' : 'lost';
-          recordBet({
+          await recordBet({
             userId: b.userId,
             gameKey: 'color_prediction',
             roundCode: st.roundCode,
@@ -498,7 +481,7 @@ function startColorPredictionLoop() {
           ...result
         });
 
-        st.roundCode = generateSeriesPeriod(`wingo_${v}`, st.duration);
+        st.roundCode = await generateSeriesPeriod(`wingo_${v}`, st.duration);
         st.secondsLeft = st.duration;
         st.bets = [];
       }
@@ -506,13 +489,11 @@ function startColorPredictionLoop() {
   }, 1000);
 }
 
-app.get('/api/games/color/state', requireAuth, (req, res) => {
+app.get('/api/games/color/state', requireAuth, async (req, res) => {
   const variant = WINGO_VARIANTS[req.query.variant] ? req.query.variant : '30s';
   const st = colorStates[variant];
   const myBets = st.bets.filter((b) => b.userId === req.user.id);
-  const recent = db.prepare(
-    'SELECT round_code, result_json, created_at FROM game_rounds WHERE game_key IN (?, ?) ORDER BY id DESC LIMIT 20'
-  ).all(`color_prediction_${variant}`, variant === '30s' ? 'color_prediction' : `color_prediction_${variant}`)
+  const recent = (await db.all('SELECT round_code, result_json, created_at FROM game_rounds WHERE game_key IN (?, ?) ORDER BY id DESC LIMIT 20', [`color_prediction_${variant}`, variant === '30s' ? 'color_prediction' : `color_prediction_${variant}`]))
     .map((r) => ({ ...r, result: JSON.parse(r.result_json) }));
 
   res.json({
@@ -524,7 +505,7 @@ app.get('/api/games/color/state', requireAuth, (req, res) => {
   });
 });
 
-app.post('/api/games/color/bet', requireAuth, (req, res) => {
+app.post('/api/games/color/bet', requireAuth, async (req, res) => {
   const variant = WINGO_VARIANTS[req.body.variant] ? req.body.variant : '30s';
   const st = colorStates[variant];
   if (st.secondsLeft <= 5) {
@@ -534,7 +515,7 @@ app.post('/api/games/color/bet', requireAuth, (req, res) => {
   if (!['color', 'number', 'size'].includes(betType)) {
     return res.status(400).json({ error: 'Invalid bet type' });
   }
-  const check = validateAndDeductBet(req.user, 'color_prediction', amount);
+  const check = await validateAndDeductBet(req.user, 'color_prediction', amount);
   if (check.error) return res.status(check.status).json({ error: check.error });
 
   const bet = {
@@ -559,7 +540,7 @@ app.post('/api/games/color/bet', requireAuth, (req, res) => {
 // Live Game 2: Crash / Aviator Engine Loop
 // ============================================================================
 let crashState = {
-  roundCode: generateSeriesPeriod('crash'),
+  roundCode: await generateSeriesPeriod('crash'),
   phase: 'betting', // 'betting' | 'flying' | 'crashed'
   countdown: 8,
   multiplier: 1.0,
@@ -569,11 +550,11 @@ let crashState = {
 };
 
 function startCrashLoop() {
-  setInterval(() => {
+  setInterval(async () => {
     if (crashState.phase === 'betting') {
       crashState.countdown -= 0.1;
       if (crashState.countdown <= 0) {
-        const resolved = resolveCrashPoint(Array.from(crashState.bets.values()));
+        const resolved = await resolveCrashPoint(Array.from(crashState.bets.values()));
         crashState.phase = 'flying';
         crashState.multiplier = 1.0;
         crashState.crashPoint = resolved.crashPoint;
@@ -587,14 +568,12 @@ function startCrashLoop() {
         crashState.phase = 'crashed';
         crashState.countdown = 3;
 
-        db.prepare(
-          'INSERT INTO game_rounds (game_key, round_code, result_json, source) VALUES (?, ?, ?, ?)'
-        ).run('crash', crashState.roundCode, JSON.stringify({ crashPoint: crashState.crashPoint }), crashState.source);
+        (await db.run('INSERT INTO game_rounds (game_key, round_code, result_json, source) VALUES (?, ?, ?, ?)', ['crash', crashState.roundCode, JSON.stringify({ crashPoint: crashState.crashPoint }), crashState.source]));
 
         // Settle un-cashed bets as lost
         for (const [, b] of crashState.bets.entries()) {
           if (!b.cashedOut) {
-            recordBet({
+            await recordBet({
               userId: b.userId,
               gameKey: 'crash',
               roundCode: crashState.roundCode,
@@ -611,7 +590,7 @@ function startCrashLoop() {
       crashState.countdown -= 0.1;
       if (crashState.countdown <= 0) {
         crashState = {
-          roundCode: generateSeriesPeriod('crash'),
+          roundCode: await generateSeriesPeriod('crash'),
           phase: 'betting',
           countdown: 8,
           multiplier: 1.0,
@@ -633,10 +612,8 @@ function startCrashLoop() {
   }, 100);
 }
 
-app.get('/api/games/crash/state', requireAuth, (req, res) => {
-  const recent = db.prepare(
-    'SELECT round_code, result_json, created_at FROM game_rounds WHERE game_key = ? ORDER BY id DESC LIMIT 15'
-  ).all('crash').map((r) => ({ ...r, result: JSON.parse(r.result_json) }));
+app.get('/api/games/crash/state', requireAuth, async (req, res) => {
+  const recent = (await db.all('SELECT round_code, result_json, created_at FROM game_rounds WHERE game_key = ? ORDER BY id DESC LIMIT 15', ['crash'])).map((r) => ({ ...r, result: JSON.parse(r.result_json) }));
 
   res.json({
     roundCode: crashState.roundCode,
@@ -648,14 +625,14 @@ app.get('/api/games/crash/state', requireAuth, (req, res) => {
   });
 });
 
-app.post('/api/games/crash/bet', requireAuth, (req, res) => {
+app.post('/api/games/crash/bet', requireAuth, async (req, res) => {
   if (crashState.phase !== 'betting') {
     return res.status(400).json({ error: 'Betting is only open before takeoff' });
   }
   if (crashState.bets.has(req.user.id)) {
     return res.status(400).json({ error: 'You already placed a bet for this round' });
   }
-  const check = validateAndDeductBet(req.user, 'crash', req.body.amount);
+  const check = await validateAndDeductBet(req.user, 'crash', req.body.amount);
   if (check.error) return res.status(check.status).json({ error: check.error });
 
   const bet = {
@@ -671,7 +648,7 @@ app.post('/api/games/crash/bet', requireAuth, (req, res) => {
   res.json({ ok: true, bet });
 });
 
-app.post('/api/games/crash/cashout', requireAuth, (req, res) => {
+app.post('/api/games/crash/cashout', requireAuth, async (req, res) => {
   if (crashState.phase !== 'flying') {
     return res.status(400).json({ error: 'Cannot cash out right now' });
   }
@@ -683,7 +660,7 @@ app.post('/api/games/crash/cashout', requireAuth, (req, res) => {
   bet.cashoutMultiplier = crashState.multiplier;
   bet.payout = Number((bet.amount * crashState.multiplier).toFixed(2));
 
-  recordBet({
+  await recordBet({
     userId: req.user.id,
     gameKey: 'crash',
     roundCode: crashState.roundCode,
@@ -702,12 +679,12 @@ app.post('/api/games/crash/cashout', requireAuth, (req, res) => {
 // ============================================================================
 const activeMinesSessions = new Map(); // userId -> { amount, minesCount, revealed: [], multiplier, cfgSnapshot }
 
-app.get('/api/games/mines/state', requireAuth, (req, res) => {
+app.get('/api/games/mines/state', requireAuth, async (req, res) => {
   const session = activeMinesSessions.get(req.user.id);
   res.json({ session: session || null });
 });
 
-app.post('/api/games/mines/start', requireAuth, (req, res) => {
+app.post('/api/games/mines/start', requireAuth, async (req, res) => {
   if (activeMinesSessions.has(req.user.id)) {
     return res.status(400).json({ error: 'You already have an active Mines game' });
   }
@@ -715,7 +692,7 @@ app.post('/api/games/mines/start', requireAuth, (req, res) => {
   if (minesCount < 1 || minesCount > 24) {
     return res.status(400).json({ error: 'Mines count must be between 1 and 24' });
   }
-  const check = validateAndDeductBet(req.user, 'mines', req.body.amount);
+  const check = await validateAndDeductBet(req.user, 'mines', req.body.amount);
   if (check.error) return res.status(check.status).json({ error: check.error });
 
   const session = {
@@ -729,7 +706,7 @@ app.post('/api/games/mines/start', requireAuth, (req, res) => {
   res.json({ session });
 });
 
-app.post('/api/games/mines/reveal', requireAuth, (req, res) => {
+app.post('/api/games/mines/reveal', requireAuth, async (req, res) => {
   const session = activeMinesSessions.get(req.user.id);
   if (!session) {
     return res.status(400).json({ error: 'No active Mines game' });
@@ -739,15 +716,15 @@ app.post('/api/games/mines/reveal', requireAuth, (req, res) => {
     return res.status(400).json({ error: 'Invalid tile' });
   }
 
-  const cfg = getGameConfig('mines');
-  const { isMine, source } = shouldMineHit(cfg, req.user, session.minesCount, session.revealed.length);
+  const cfg = await getGameConfig('mines');
+  const { isMine, source } = await shouldMineHit(cfg, req.user, session.minesCount, session.revealed.length);
 
   if (isMine) {
     activeMinesSessions.delete(req.user.id);
-    recordBet({
+    await recordBet({
       userId: req.user.id,
       gameKey: 'mines',
-      roundCode: generateSeriesPeriod('mines'),
+      roundCode: await generateSeriesPeriod('mines'),
       betAmount: session.amount,
       payout: 0,
       choice: { minesCount: session.minesCount, revealed: session.revealed, hitTile: tileIndex },
@@ -764,10 +741,10 @@ app.post('/api/games/mines/reveal', requireAuth, (req, res) => {
   if (session.revealed.length >= 25 - session.minesCount) {
     const payout = Number((session.amount * session.multiplier).toFixed(2));
     activeMinesSessions.delete(req.user.id);
-    recordBet({
+    await recordBet({
       userId: req.user.id,
       gameKey: 'mines',
-      roundCode: generateSeriesPeriod('mines'),
+      roundCode: await generateSeriesPeriod('mines'),
       betAmount: session.amount,
       payout,
       choice: { minesCount: session.minesCount, revealed: session.revealed },
@@ -780,7 +757,7 @@ app.post('/api/games/mines/reveal', requireAuth, (req, res) => {
   res.json({ status: 'safe', tileIndex, session });
 });
 
-app.post('/api/games/mines/cashout', requireAuth, (req, res) => {
+app.post('/api/games/mines/cashout', requireAuth, async (req, res) => {
   const session = activeMinesSessions.get(req.user.id);
   if (!session || session.revealed.length === 0) {
     return res.status(400).json({ error: 'Reveal at least 1 safe gem before cashing out' });
@@ -788,10 +765,10 @@ app.post('/api/games/mines/cashout', requireAuth, (req, res) => {
   const payout = Number((session.amount * session.multiplier).toFixed(2));
   activeMinesSessions.delete(req.user.id);
 
-  recordBet({
+  await recordBet({
     userId: req.user.id,
     gameKey: 'mines',
-    roundCode: generateSeriesPeriod('mines'),
+    roundCode: await generateSeriesPeriod('mines'),
     betAmount: session.amount,
     payout,
     choice: { minesCount: session.minesCount, revealed: session.revealed },
@@ -805,22 +782,22 @@ app.post('/api/games/mines/cashout', requireAuth, (req, res) => {
 // ============================================================================
 // Instant Game 4: Dice Roll
 // ============================================================================
-app.post('/api/games/dice/play', requireAuth, (req, res) => {
+app.post('/api/games/dice/play', requireAuth, async (req, res) => {
   const target = Number(req.body.target);
   const direction = req.body.direction === 'under' ? 'under' : 'over';
   if (Number.isNaN(target) || target < 2 || target > 98) {
     return res.status(400).json({ error: 'Target must be between 2 and 98' });
   }
-  const check = validateAndDeductBet(req.user, 'dice', req.body.amount);
+  const check = await validateAndDeductBet(req.user, 'dice', req.body.amount);
   if (check.error) return res.status(check.status).json({ error: check.error });
 
-  const { roll, won, multiplier, source } = resolveDiceRoll(check.cfg, req.user, target, direction);
+  const { roll, won, multiplier, source } = await resolveDiceRoll(check.cfg, req.user, target, direction);
   const payout = won ? Number((check.amount * multiplier).toFixed(2)) : 0;
 
-  recordBet({
+  await recordBet({
     userId: req.user.id,
     gameKey: 'dice',
-    roundCode: generateSeriesPeriod('dice'),
+    roundCode: await generateSeriesPeriod('dice'),
     betAmount: check.amount,
     payout,
     choice: { target, direction },
@@ -834,18 +811,18 @@ app.post('/api/games/dice/play', requireAuth, (req, res) => {
 // ============================================================================
 // Instant Game 5: Spin Wheel
 // ============================================================================
-app.post('/api/games/wheel/spin', requireAuth, (req, res) => {
-  const check = validateAndDeductBet(req.user, 'wheel', req.body.amount);
+app.post('/api/games/wheel/spin', requireAuth, async (req, res) => {
+  const check = await validateAndDeductBet(req.user, 'wheel', req.body.amount);
   if (check.error) return res.status(check.status).json({ error: check.error });
 
-  const { segmentIndex, segment, source } = resolveSpinWheel(check.cfg, req.user);
+  const { segmentIndex, segment, source } = await resolveSpinWheel(check.cfg, req.user);
   const payout = Number((check.amount * segment.multiplier).toFixed(2));
   const status = payout > 0 ? 'won' : 'lost';
 
-  recordBet({
+  await recordBet({
     userId: req.user.id,
     gameKey: 'wheel',
-    roundCode: generateSeriesPeriod('wheel'),
+    roundCode: await generateSeriesPeriod('wheel'),
     betAmount: check.amount,
     payout,
     choice: { action: 'spin' },
@@ -859,17 +836,17 @@ app.post('/api/games/wheel/spin', requireAuth, (req, res) => {
 // ============================================================================
 // Instant Game 6: Number Roulette
 // ============================================================================
-app.post('/api/games/roulette/spin', requireAuth, (req, res) => {
+app.post('/api/games/roulette/spin', requireAuth, async (req, res) => {
   const bets = req.body.bets;
   if (!Array.isArray(bets) || bets.length === 0) {
     return res.status(400).json({ error: 'Place at least one bet on the roulette board' });
   }
 
   const totalAmount = bets.reduce((sum, b) => sum + Number(b.amount || 0), 0);
-  const check = validateAndDeductBet(req.user, 'roulette', totalAmount);
+  const check = await validateAndDeductBet(req.user, 'roulette', totalAmount);
   if (check.error) return res.status(check.status).json({ error: check.error });
 
-  const { number, source } = resolveRouletteNumber(check.cfg, bets, req.user);
+  const { number, source } = await resolveRouletteNumber(check.cfg, bets, req.user);
   const color = number === 0 ? 'green' : ROULETTE_REDS.has(number) ? 'red' : 'black';
 
   let totalPayout = 0;
@@ -878,12 +855,10 @@ app.post('/api/games/roulette/spin', requireAuth, (req, res) => {
   }
   totalPayout = Number(totalPayout.toFixed(2));
 
-  const roundCode = generateSeriesPeriod('roulette');
-  db.prepare(
-    'INSERT INTO game_rounds (game_key, round_code, result_json, source) VALUES (?, ?, ?, ?)'
-  ).run('roulette', roundCode, JSON.stringify({ number, color }), source);
+  const roundCode = await generateSeriesPeriod('roulette');
+  (await db.run('INSERT INTO game_rounds (game_key, round_code, result_json, source) VALUES (?, ?, ?, ?)', ['roulette', roundCode, JSON.stringify({ number, color }), source]));
 
-  recordBet({
+  await recordBet({
     userId: req.user.id,
     gameKey: 'roulette',
     roundCode,
@@ -900,84 +875,78 @@ app.post('/api/games/roulette/spin', requireAuth, (req, res) => {
 // ============================================================================
 // K3 Lotre, 5D Lotre, TRX Win Go & MotoRace Endpoints
 // ============================================================================
-app.post('/api/games/k3/play', requireAuth, (req, res) => {
+app.post('/api/games/k3/play', requireAuth, async (req, res) => {
   const bets = req.body.bets;
   if (!Array.isArray(bets) || bets.length === 0) {
     return res.status(400).json({ error: 'Select at least one K3 bet' });
   }
   const totalAmount = bets.reduce((s, b) => s + Number(b.amount || 0), 0);
-  const check = validateAndDeductBet(req.user, 'k3', totalAmount);
+  const check = await validateAndDeductBet(req.user, 'k3', totalAmount);
   if (check.error) return res.status(check.status).json({ error: check.error });
 
-  const { dice, sum, source } = resolveK3(check.cfg, bets, req.user);
+  const { dice, sum, source } = await resolveK3(check.cfg, bets, req.user);
   let totalPayout = 0;
   for (const b of bets) totalPayout += calcK3Payout(b, dice);
   totalPayout = Number(totalPayout.toFixed(2));
 
-  const roundCode = generateSeriesPeriod('k3');
-  db.prepare('INSERT INTO game_rounds (game_key, round_code, result_json, source) VALUES (?, ?, ?, ?)').run(
-    'k3', roundCode, JSON.stringify({ dice, sum }), source
-  );
-  recordBet({
+  const roundCode = await generateSeriesPeriod('k3');
+  (await db.run('INSERT INTO game_rounds (game_key, round_code, result_json, source) VALUES (?, ?, ?, ?)', ['k3', roundCode, JSON.stringify({ dice, sum }), source]));
+  await recordBet({
     userId: req.user.id, gameKey: 'k3', roundCode, betAmount: totalAmount, payout: totalPayout,
     choice: bets, outcome: { dice, sum, source }, status: totalPayout > 0 ? 'won' : 'lost'
   });
   res.json({ roundCode, dice, sum, totalPayout });
 });
 
-app.post('/api/games/5d/play', requireAuth, (req, res) => {
+app.post('/api/games/5d/play', requireAuth, async (req, res) => {
   const bets = req.body.bets;
   if (!Array.isArray(bets) || bets.length === 0) {
     return res.status(400).json({ error: 'Select at least one 5D bet' });
   }
   const totalAmount = bets.reduce((s, b) => s + Number(b.amount || 0), 0);
-  const check = validateAndDeductBet(req.user, '5d', totalAmount);
+  const check = await validateAndDeductBet(req.user, '5d', totalAmount);
   if (check.error) return res.status(check.status).json({ error: check.error });
 
-  const { digits, sum, source } = resolve5D(check.cfg, bets, req.user);
+  const { digits, sum, source } = await resolve5D(check.cfg, bets, req.user);
   let totalPayout = 0;
   for (const b of bets) totalPayout += calc5DPayout(b, digits);
   totalPayout = Number(totalPayout.toFixed(2));
 
-  const roundCode = generateSeriesPeriod('5d');
-  db.prepare('INSERT INTO game_rounds (game_key, round_code, result_json, source) VALUES (?, ?, ?, ?)').run(
-    '5d', roundCode, JSON.stringify({ digits, sum }), source
-  );
-  recordBet({
+  const roundCode = await generateSeriesPeriod('5d');
+  (await db.run('INSERT INTO game_rounds (game_key, round_code, result_json, source) VALUES (?, ?, ?, ?)', ['5d', roundCode, JSON.stringify({ digits, sum }), source]));
+  await recordBet({
     userId: req.user.id, gameKey: '5d', roundCode, betAmount: totalAmount, payout: totalPayout,
     choice: bets, outcome: { digits, sum, source }, status: totalPayout > 0 ? 'won' : 'lost'
   });
   res.json({ roundCode, digits, sum, totalPayout });
 });
 
-app.post('/api/games/trx/play', requireAuth, (req, res) => {
+app.post('/api/games/trx/play', requireAuth, async (req, res) => {
   const { betType, value, amount } = req.body;
-  const check = validateAndDeductBet(req.user, 'trx_wingo', amount);
+  const check = await validateAndDeductBet(req.user, 'trx_wingo', amount);
   if (check.error) return res.status(check.status).json({ error: check.error });
 
-  const resWin = resolveColorPredictionResult([{ choice: { betType, value }, amount: check.amount, winRateOverride: req.user.win_rate_override }]);
+  const resWin = await resolveColorPredictionResult([{ choice: { betType, value }, amount: check.amount, winRateOverride: req.user.win_rate_override }]);
   const payout = calcColorPredictionPayout({ betType, value }, check.amount, resWin.number, resWin.colors);
   const hash = Math.random().toString(16).slice(2, 10) + resWin.number;
   const blockHeight = 67800000 + Math.floor(Math.random() * 99999);
-  const roundCode = generateSeriesPeriod('trx_wingo');
+  const roundCode = await generateSeriesPeriod('trx_wingo');
 
-  db.prepare('INSERT INTO game_rounds (game_key, round_code, result_json, source) VALUES (?, ?, ?, ?)').run(
-    'trx_wingo', roundCode, JSON.stringify({ ...resWin, blockHeight, hash }), resWin.source
-  );
-  recordBet({
+  (await db.run('INSERT INTO game_rounds (game_key, round_code, result_json, source) VALUES (?, ?, ?, ?)', ['trx_wingo', roundCode, JSON.stringify({ ...resWin, blockHeight, hash }), resWin.source]));
+  await recordBet({
     userId: req.user.id, gameKey: 'trx_wingo', roundCode, betAmount: check.amount, payout,
     choice: { betType, value }, outcome: { ...resWin, blockHeight, hash }, status: payout > 0 ? 'won' : 'lost'
   });
   res.json({ roundCode, ...resWin, blockHeight, hash, payout });
 });
 
-app.post('/api/games/motorace/play', requireAuth, (req, res) => {
+app.post('/api/games/motorace/play', requireAuth, async (req, res) => {
   const bets = req.body.bets;
   if (!Array.isArray(bets) || bets.length === 0) {
     return res.status(400).json({ error: 'Select at least one MotoRace bet' });
   }
   const totalAmount = bets.reduce((s, b) => s + Number(b.amount || 0), 0);
-  const check = validateAndDeductBet(req.user, 'motorace', totalAmount);
+  const check = await validateAndDeductBet(req.user, 'motorace', totalAmount);
   if (check.error) return res.status(check.status).json({ error: check.error });
 
   const { ranking, source } = resolveMotoRace(check.cfg, bets, req.user);
@@ -985,11 +954,9 @@ app.post('/api/games/motorace/play', requireAuth, (req, res) => {
   for (const b of bets) totalPayout += calcMotoRacePayout(b, ranking);
   totalPayout = Number(totalPayout.toFixed(2));
 
-  const roundCode = generateSeriesPeriod('motorace');
-  db.prepare('INSERT INTO game_rounds (game_key, round_code, result_json, source) VALUES (?, ?, ?, ?)').run(
-    'motorace', roundCode, JSON.stringify({ ranking }), source
-  );
-  recordBet({
+  const roundCode = await generateSeriesPeriod('motorace');
+  (await db.run('INSERT INTO game_rounds (game_key, round_code, result_json, source) VALUES (?, ?, ?, ?)', ['motorace', roundCode, JSON.stringify({ ranking }), source]));
+  await recordBet({
     userId: req.user.id, gameKey: 'motorace', roundCode, betAmount: totalAmount, payout: totalPayout,
     choice: bets, outcome: { ranking, source }, status: totalPayout > 0 ? 'won' : 'lost'
   });
@@ -999,18 +966,12 @@ app.post('/api/games/motorace/play', requireAuth, (req, res) => {
 // ============================================================================
 // Admin Panel Routes
 // ============================================================================
-app.get('/api/admin/dashboard', requireAuth, requireAdmin, (req, res) => {
-  const totalUsers = db.prepare("SELECT COUNT(*) as c FROM users WHERE role = 'user'").get().c;
-  const totalCoins = db.prepare("SELECT COALESCE(SUM(coins), 0) as s FROM users WHERE role = 'user'").get().s;
-  const pendingDeposits = db.prepare(
-    "SELECT COUNT(*) as c, COALESCE(SUM(amount), 0) as s FROM transactions WHERE type = 'deposit' AND status = 'pending'"
-  ).get();
-  const pendingWithdraws = db.prepare(
-    "SELECT COUNT(*) as c, COALESCE(SUM(amount), 0) as s FROM transactions WHERE type = 'withdraw' AND status = 'pending'"
-  ).get();
-  const betStats = db.prepare(
-    'SELECT COUNT(*) as totalBets, COALESCE(SUM(bet_amount), 0) as totalWagered, COALESCE(SUM(payout), 0) as totalPayout FROM bets'
-  ).get();
+app.get('/api/admin/dashboard', requireAuth, requireAdmin, async (req, res) => {
+  const totalUsers = (await db.get("SELECT COUNT(*) as c FROM users WHERE role = 'user'")).c;
+  const totalCoins = (await db.get("SELECT COALESCE(SUM(coins), 0) as s FROM users WHERE role = 'user'")).s;
+  const pendingDeposits = (await db.get("SELECT COUNT(*) as c, COALESCE(SUM(amount), 0) as s FROM transactions WHERE type = 'deposit' AND status = 'pending'"));
+  const pendingWithdraws = (await db.get("SELECT COUNT(*) as c, COALESCE(SUM(amount), 0) as s FROM transactions WHERE type = 'withdraw' AND status = 'pending'"));
+  const betStats = (await db.get('SELECT COUNT(*) as totalBets, COALESCE(SUM(bet_amount), 0) as totalWagered, COALESCE(SUM(payout), 0) as totalPayout FROM bets'));
 
   res.json({
     totalUsers,
@@ -1023,27 +984,21 @@ app.get('/api/admin/dashboard', requireAuth, requireAdmin, (req, res) => {
   });
 });
 
-app.get('/api/admin/notifications', requireAuth, requireAdmin, (req, res) => {
-  const notifications = db.prepare(
-    "SELECT * FROM notifications WHERE target_role = 'admin' ORDER BY id DESC LIMIT 50"
-  ).all();
-  const sentNotifications = db.prepare(
-    "SELECT * FROM notifications WHERE target_role = 'user' ORDER BY id DESC LIMIT 50"
-  ).all();
+app.get('/api/admin/notifications', requireAuth, requireAdmin, async (req, res) => {
+  const notifications = (await db.all("SELECT * FROM notifications WHERE target_role = 'admin' ORDER BY id DESC LIMIT 50"));
+  const sentNotifications = (await db.all("SELECT * FROM notifications WHERE target_role = 'user' ORDER BY id DESC LIMIT 50"));
   res.json({ notifications, sentNotifications });
 });
 
-app.post('/api/admin/notifications/send', requireAuth, requireAdmin, (req, res) => {
+app.post('/api/admin/notifications/send', requireAuth, requireAdmin, async (req, res) => {
   const { targetUserId, title, message, type = 'system' } = req.body;
   if (!title || !message) {
     return res.status(400).json({ error: 'Title and message are required' });
   }
   const uid = !targetUserId || targetUserId === 'all' ? null : Number(targetUserId);
-  const info = db.prepare(
-    'INSERT INTO notifications (target_role, target_user_id, type, title, message, meta_json) VALUES (?, ?, ?, ?, ?, ?)'
-  ).run('user', uid, type, String(title).trim(), String(message).trim(), JSON.stringify({ sentByAdmin: true }));
+  const info = (await db.run('INSERT INTO notifications (target_role, target_user_id, type, title, message, meta_json) VALUES (?, ?, ?, ?, ?, ?)', ['user', uid, type, String(title).trim(), String(message).trim(), JSON.stringify({ sentByAdmin: true })]));
 
-  const notif = db.prepare('SELECT * FROM notifications WHERE id = ?').get(info.lastInsertRowid);
+  const notif = (await db.get('SELECT * FROM notifications WHERE id = ?', [info.lastInsertRowid]));
   if (uid === null) {
     io.emit('user:notification', notif);
   } else {
@@ -1052,12 +1007,12 @@ app.post('/api/admin/notifications/send', requireAuth, requireAdmin, (req, res) 
   res.status(201).json({ notification: notif });
 });
 
-app.post('/api/admin/notifications/read', requireAuth, requireAdmin, (req, res) => {
-  db.prepare("UPDATE notifications SET is_read = 1 WHERE target_role = 'admin'").run();
+app.post('/api/admin/notifications/read', requireAuth, requireAdmin, async (req, res) => {
+  (await db.run("UPDATE notifications SET is_read = 1 WHERE target_role = 'admin'"));
   res.json({ ok: true });
 });
 
-app.get('/api/admin/transactions', requireAuth, requireAdmin, (req, res) => {
+app.get('/api/admin/transactions', requireAuth, requireAdmin, async (req, res) => {
   const { status, type } = req.query;
   let sql = `
     SELECT t.*, u.username, u.email, u.coins as user_coins
@@ -1075,21 +1030,21 @@ app.get('/api/admin/transactions', requireAuth, requireAdmin, (req, res) => {
     params.push(type);
   }
   sql += ' ORDER BY t.id DESC LIMIT 100';
-  const transactions = db.prepare(sql).all(...params);
+  const transactions = (await db.all(sql, [...params]));
   res.json({ transactions });
 });
 
-app.post('/api/admin/transactions/:id/approve', requireAuth, requireAdmin, (req, res) => {
-  const tx = db.prepare('SELECT * FROM transactions WHERE id = ?').get(req.params.id);
+app.post('/api/admin/transactions/:id/approve', requireAuth, requireAdmin, async (req, res) => {
+  const tx = (await db.get('SELECT * FROM transactions WHERE id = ?', [req.params.id]));
   if (!tx) return res.status(404).json({ error: 'Transaction not found' });
   if (tx.status !== 'pending') return res.status(400).json({ error: 'Transaction already processed' });
 
   const adminNote = String(req.body.adminNote || 'Approved by Admin').trim();
 
   if (tx.type === 'deposit') {
-    db.prepare('UPDATE users SET coins = coins + ?, total_deposited = total_deposited + ? WHERE id = ?').run(tx.amount, tx.amount, tx.user_id);
-    emitWalletUpdate(tx.user_id);
-    createNotification({
+    (await db.run('UPDATE users SET coins = coins + ?, total_deposited = total_deposited + ? WHERE id = ?', [tx.amount, tx.amount, tx.user_id]));
+    await emitWalletUpdate(tx.user_id);
+    await createNotification({
       targetRole: 'user',
       targetUserId: tx.user_id,
       type: 'deposit_approved',
@@ -1097,7 +1052,7 @@ app.post('/api/admin/transactions/:id/approve', requireAuth, requireAdmin, (req,
       message: `Your deposit of ${tx.amount} coins has been approved and added to your wallet.`
     });
   } else if (tx.type === 'withdraw') {
-    createNotification({
+    await createNotification({
       targetRole: 'user',
       targetUserId: tx.user_id,
       type: 'withdraw_approved',
@@ -1106,15 +1061,13 @@ app.post('/api/admin/transactions/:id/approve', requireAuth, requireAdmin, (req,
     });
   }
 
-  db.prepare(
-    "UPDATE transactions SET status = 'approved', admin_note = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
-  ).run(adminNote, tx.id);
+  (await db.run("UPDATE transactions SET status = 'approved', admin_note = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [adminNote, tx.id]));
 
   res.json({ ok: true });
 });
 
-app.post('/api/admin/transactions/:id/reject', requireAuth, requireAdmin, (req, res) => {
-  const tx = db.prepare('SELECT * FROM transactions WHERE id = ?').get(req.params.id);
+app.post('/api/admin/transactions/:id/reject', requireAuth, requireAdmin, async (req, res) => {
+  const tx = (await db.get('SELECT * FROM transactions WHERE id = ?', [req.params.id]));
   if (!tx) return res.status(404).json({ error: 'Transaction not found' });
   if (tx.status !== 'pending') return res.status(400).json({ error: 'Transaction already processed' });
 
@@ -1122,11 +1075,11 @@ app.post('/api/admin/transactions/:id/reject', requireAuth, requireAdmin, (req, 
 
   if (tx.type === 'withdraw') {
     // Refund locked coins back to user
-    db.prepare('UPDATE users SET coins = coins + ? WHERE id = ?').run(tx.amount, tx.user_id);
-    emitWalletUpdate(tx.user_id);
+    (await db.run('UPDATE users SET coins = coins + ? WHERE id = ?', [tx.amount, tx.user_id]));
+    await emitWalletUpdate(tx.user_id);
   }
 
-  createNotification({
+  await createNotification({
     targetRole: 'user',
     targetUserId: tx.user_id,
     type: tx.type === 'deposit' ? 'deposit_rejected' : 'withdraw_rejected',
@@ -1134,50 +1087,45 @@ app.post('/api/admin/transactions/:id/reject', requireAuth, requireAdmin, (req, 
     message: `Your ${tx.type} of ${tx.amount} coins was rejected. Reason: ${adminNote}`
   });
 
-  db.prepare(
-    "UPDATE transactions SET status = 'rejected', admin_note = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?"
-  ).run(adminNote, tx.id);
+  (await db.run("UPDATE transactions SET status = 'rejected', admin_note = ?, updated_at = CURRENT_TIMESTAMP WHERE id = ?", [adminNote, tx.id]));
 
   res.json({ ok: true });
 });
 
 // Payment Links CRUD
-app.get('/api/admin/payment-links', requireAuth, requireAdmin, (req, res) => {
-  const links = db.prepare('SELECT * FROM payment_links ORDER BY id DESC').all();
+app.get('/api/admin/payment-links', requireAuth, requireAdmin, async (req, res) => {
+  const links = (await db.all('SELECT * FROM payment_links ORDER BY id DESC'));
   res.json({ links });
 });
 
-app.post('/api/admin/payment-links', requireAuth, requireAdmin, (req, res) => {
+app.post('/api/admin/payment-links', requireAuth, requireAdmin, async (req, res) => {
   const { title, type, account_or_url, qr_url, instructions, min_amount, max_amount, is_active } = req.body;
   if (!title || !account_or_url) {
     return res.status(400).json({ error: 'Title and Payment Link/ID are required' });
   }
-  const info = db.prepare(`
+  const info = (await db.run(`
     INSERT INTO payment_links (title, type, account_or_url, qr_url, instructions, min_amount, max_amount, is_active)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-  `).run(
-    title,
+  `, [title,
     type || 'link',
     account_or_url,
     qr_url || '',
     instructions || '',
     Number(min_amount || 100),
     Number(max_amount || 100000),
-    is_active === false ? 0 : 1
-  );
-  const link = db.prepare('SELECT * FROM payment_links WHERE id = ?').get(info.lastInsertRowid);
+    is_active === false ? 0 : 1]));
+  const link = (await db.get('SELECT * FROM payment_links WHERE id = ?', [info.lastInsertRowid]));
   res.status(201).json({ link });
 });
 
-app.put('/api/admin/payment-links/:id', requireAuth, requireAdmin, (req, res) => {
+app.put('/api/admin/payment-links/:id', requireAuth, requireAdmin, async (req, res) => {
   const { title, type, account_or_url, qr_url, instructions, min_amount, max_amount, is_active } = req.body;
-  db.prepare(`
+  (await db.run(`
     UPDATE payment_links
     SET title = ?, type = ?, account_or_url = ?, qr_url = ?, instructions = ?,
         min_amount = ?, max_amount = ?, is_active = ?, updated_at = CURRENT_TIMESTAMP
     WHERE id = ?
-  `).run(
-    title,
+  `, [title,
     type,
     account_or_url,
     qr_url || '',
@@ -1185,86 +1133,81 @@ app.put('/api/admin/payment-links/:id', requireAuth, requireAdmin, (req, res) =>
     Number(min_amount || 100),
     Number(max_amount || 100000),
     is_active ? 1 : 0,
-    req.params.id
-  );
-  const link = db.prepare('SELECT * FROM payment_links WHERE id = ?').get(req.params.id);
+    req.params.id]));
+  const link = (await db.get('SELECT * FROM payment_links WHERE id = ?', [req.params.id]));
   res.json({ link });
 });
 
-app.delete('/api/admin/payment-links/:id', requireAuth, requireAdmin, (req, res) => {
-  db.prepare('DELETE FROM payment_links WHERE id = ?').run(req.params.id);
+app.delete('/api/admin/payment-links/:id', requireAuth, requireAdmin, async (req, res) => {
+  (await db.run('DELETE FROM payment_links WHERE id = ?', [req.params.id]));
   res.json({ ok: true });
 });
 
 // Admin Platform Settings (Joining Bonus, New User Win Rate, Min First Deposit for Withdraw)
-app.get('/api/admin/settings', requireAuth, requireAdmin, (req, res) => {
-  res.json({ settings: getPlatformSettings() });
+app.get('/api/admin/settings', requireAuth, requireAdmin, async (req, res) => {
+  res.json({ settings: await getPlatformSettings() });
 });
 
-app.put('/api/admin/settings', requireAuth, requireAdmin, (req, res) => {
+app.put('/api/admin/settings', requireAuth, requireAdmin, async (req, res) => {
   const { joining_bonus_coins, new_user_win_rate, min_first_deposit_for_withdraw } = req.body;
   if (joining_bonus_coins !== undefined) {
-    setPlatformSetting('joining_bonus_coins', Math.max(0, Number(joining_bonus_coins)));
+    await setPlatformSetting('joining_bonus_coins', Math.max(0, Number(joining_bonus_coins)));
   }
   if (new_user_win_rate !== undefined) {
-    setPlatformSetting('new_user_win_rate', Math.min(100, Math.max(0, Number(new_user_win_rate))));
+    await setPlatformSetting('new_user_win_rate', Math.min(100, Math.max(0, Number(new_user_win_rate))));
   }
   if (min_first_deposit_for_withdraw !== undefined) {
-    setPlatformSetting('min_first_deposit_for_withdraw', Math.max(0, Number(min_first_deposit_for_withdraw)));
+    await setPlatformSetting('min_first_deposit_for_withdraw', Math.max(0, Number(min_first_deposit_for_withdraw)));
   }
-  res.json({ settings: getPlatformSettings() });
+  res.json({ settings: await getPlatformSettings() });
 });
 
 // User Configurations CRUD
-app.get('/api/admin/users', requireAuth, requireAdmin, (req, res) => {
-  const users = db.prepare(
-    'SELECT id, username, email, role, coins, status, win_rate_override, max_bet, joining_bonus_received, total_wagered, total_deposited, created_at FROM users ORDER BY id DESC'
-  ).all();
+app.get('/api/admin/users', requireAuth, requireAdmin, async (req, res) => {
+  const users = (await db.all('SELECT id, username, email, role, coins, status, win_rate_override, max_bet, joining_bonus_received, total_wagered, total_deposited, created_at FROM users ORDER BY id DESC'));
   res.json({ users });
 });
 
-app.put('/api/admin/users/:id', requireAuth, requireAdmin, (req, res) => {
-  const target = db.prepare('SELECT * FROM users WHERE id = ?').get(req.params.id);
+app.put('/api/admin/users/:id', requireAuth, requireAdmin, async (req, res) => {
+  const target = (await db.get('SELECT * FROM users WHERE id = ?', [req.params.id]));
   if (!target) return res.status(404).json({ error: 'User not found' });
 
   const { status, max_bet, win_rate_override, coinAdjustment, role, newPassword } = req.body;
 
   if (status) {
-    db.prepare('UPDATE users SET status = ? WHERE id = ?').run(status, target.id);
+    (await db.run('UPDATE users SET status = ? WHERE id = ?', [status, target.id]));
   }
   if (max_bet !== undefined) {
-    db.prepare('UPDATE users SET max_bet = ? WHERE id = ?').run(Number(max_bet), target.id);
+    (await db.run('UPDATE users SET max_bet = ? WHERE id = ?', [Number(max_bet), target.id]));
   }
   if (win_rate_override !== undefined) {
     const val = win_rate_override === '' || win_rate_override === null ? null : Number(win_rate_override);
-    db.prepare('UPDATE users SET win_rate_override = ? WHERE id = ?').run(val, target.id);
+    (await db.run('UPDATE users SET win_rate_override = ? WHERE id = ?', [val, target.id]));
   }
   if (role && ['user', 'admin'].includes(role)) {
-    db.prepare('UPDATE users SET role = ? WHERE id = ?').run(role, target.id);
+    (await db.run('UPDATE users SET role = ? WHERE id = ?', [role, target.id]));
   }
   if (newPassword && String(newPassword).length >= 6) {
     const hash = bcrypt.hashSync(String(newPassword), 10);
-    db.prepare('UPDATE users SET password_hash = ? WHERE id = ?').run(hash, target.id);
+    (await db.run('UPDATE users SET password_hash = ? WHERE id = ?', [hash, target.id]));
   }
   if (coinAdjustment && Number(coinAdjustment) !== 0) {
     const delta = Number(coinAdjustment);
-    db.prepare('UPDATE users SET coins = MAX(0, coins + ?) WHERE id = ?').run(delta, target.id);
-    db.prepare(`
+    (await db.run('UPDATE users SET coins = MAX(0, coins + ?) WHERE id = ?', [delta, target.id]));
+    (await db.run(`
       INSERT INTO transactions (user_id, type, amount, payment_method_name, reference_id, admin_note, status)
       VALUES (?, ?, ?, 'Admin Adjustment', 'ADMIN-ADJ', 'Manual balance adjustment by Admin', 'approved')
-    `).run(target.id, delta > 0 ? 'admin_credit' : 'admin_debit', Math.abs(delta));
-    emitWalletUpdate(target.id);
+    `, [target.id, delta > 0 ? 'admin_credit' : 'admin_debit', Math.abs(delta)]));
+    await emitWalletUpdate(target.id);
   }
 
-  const updated = db.prepare(
-    'SELECT id, username, email, role, coins, status, win_rate_override, max_bet, created_at FROM users WHERE id = ?'
-  ).get(target.id);
+  const updated = (await db.get('SELECT id, username, email, role, coins, status, win_rate_override, max_bet, created_at FROM users WHERE id = ?', [target.id]));
   res.json({ user: updated });
 });
 
 // Game Result & Algorithm Control
-app.get('/api/admin/games', requireAuth, requireAdmin, (req, res) => {
-  const rows = db.prepare('SELECT * FROM game_configs').all();
+app.get('/api/admin/games', requireAuth, requireAdmin, async (req, res) => {
+  const rows = (await db.all('SELECT * FROM game_configs'));
   const games = rows.map((r) => ({
     ...r,
     is_enabled: Boolean(r.is_enabled),
@@ -1274,8 +1217,8 @@ app.get('/api/admin/games', requireAuth, requireAdmin, (req, res) => {
   res.json({ games });
 });
 
-app.put('/api/admin/games/:gameKey', requireAuth, requireAdmin, (req, res) => {
-  const existing = db.prepare('SELECT * FROM game_configs WHERE game_key = ?').get(req.params.gameKey);
+app.put('/api/admin/games/:gameKey', requireAuth, requireAdmin, async (req, res) => {
+  const existing = (await db.get('SELECT * FROM game_configs WHERE game_key = ?', [req.params.gameKey]));
   if (!existing) return res.status(404).json({ error: 'Game not found' });
 
   const {
@@ -1290,7 +1233,7 @@ app.put('/api/admin/games/:gameKey', requireAuth, requireAdmin, (req, res) => {
     custom_params
   } = req.body;
 
-  db.prepare(`
+  (await db.run(`
     UPDATE game_configs
     SET is_enabled = ?,
         mode = ?,
@@ -1303,8 +1246,7 @@ app.put('/api/admin/games/:gameKey', requireAuth, requireAdmin, (req, res) => {
         custom_params = ?,
         updated_at = CURRENT_TIMESTAMP
     WHERE game_key = ?
-  `).run(
-    is_enabled !== undefined ? (is_enabled ? 1 : 0) : existing.is_enabled,
+  `, [is_enabled !== undefined ? (is_enabled ? 1 : 0) : existing.is_enabled,
     mode || existing.mode,
     algorithm || existing.algorithm,
     house_edge !== undefined ? Number(house_edge) : existing.house_edge,
@@ -1315,30 +1257,29 @@ app.put('/api/admin/games/:gameKey', requireAuth, requireAdmin, (req, res) => {
       ? (manual_next_result ? JSON.stringify(manual_next_result) : null)
       : existing.manual_next_result,
     custom_params !== undefined ? JSON.stringify(custom_params) : existing.custom_params,
-    req.params.gameKey
-  );
+    req.params.gameKey]));
 
   io.emit('games:config_updated', { gameKey: req.params.gameKey });
-  res.json({ game: getGameConfig(req.params.gameKey) });
+  res.json({ game: await getGameConfig(req.params.gameKey) });
 });
 
-app.get('/api/admin/wingo/live', requireAuth, requireAdmin, (req, res) => {
-  const cfg = getGameConfig('color_prediction');
+app.get('/api/admin/wingo/live', requireAuth, requireAdmin, async (req, res) => {
+  const cfg = await getGameConfig('color_prediction');
   const custom = cfg?.custom_params || {};
-  const variants = Object.entries(colorStates).map(([v, st]) => {
-    const recent = db.prepare(
-      'SELECT round_code, result_json, created_at FROM game_rounds WHERE game_key = ? ORDER BY id DESC LIMIT 5'
-    ).all(`color_prediction_${v}`).map((r) => ({ ...r, result: JSON.parse(r.result_json) }));
-    return {
-      variant: v,
-      duration: st.duration,
-      roundCode: st.roundCode,
-      secondsLeft: st.secondsLeft,
-      betsCount: st.bets.length,
-      totalStake: st.bets.reduce((s, b) => s + Number(b.amount || 0), 0),
-      recent
-    };
-  });
+  const variants = await Promise.all(
+    Object.entries(colorStates).map(async ([v, st]) => {
+      const recent = (await db.all('SELECT round_code, result_json, created_at FROM game_rounds WHERE game_key = ? ORDER BY id DESC LIMIT 5', [`color_prediction_${v}`])).map((r) => ({ ...r, result: JSON.parse(r.result_json) }));
+      return {
+        variant: v,
+        duration: st.duration,
+        roundCode: st.roundCode,
+        secondsLeft: st.secondsLeft,
+        betsCount: st.bets.length,
+        totalStake: st.bets.reduce((s, b) => s + Number(b.amount || 0), 0),
+        recent
+      };
+    })
+  );
   res.json({
     variants,
     variantOverrides: custom.variantOverrides || {},
@@ -1346,13 +1287,13 @@ app.get('/api/admin/wingo/live', requireAuth, requireAdmin, (req, res) => {
   });
 });
 
-app.post('/api/admin/wingo/override', requireAuth, requireAdmin, (req, res) => {
+app.post('/api/admin/wingo/override', requireAuth, requireAdmin, async (req, res) => {
   const { variant, periodNumber, number } = req.body;
   const num = Number(number);
   if (Number.isNaN(num) || num < 0 || num > 9) {
     return res.status(400).json({ error: 'Number must be between 0 and 9' });
   }
-  const cfg = getGameConfig('color_prediction');
+  const cfg = await getGameConfig('color_prediction');
   const custom = cfg?.custom_params ? { ...cfg.custom_params } : {};
   custom.variantOverrides = custom.variantOverrides || {};
   custom.periodOverrides = custom.periodOverrides || {};
@@ -1365,8 +1306,7 @@ app.post('/api/admin/wingo/override', requireAuth, requireAdmin, (req, res) => {
     return res.status(400).json({ error: 'Specify a valid variant (30s/1m/3m/5m) or periodNumber' });
   }
 
-  db.prepare('UPDATE game_configs SET custom_params = ?, updated_at = CURRENT_TIMESTAMP WHERE game_key = ?')
-    .run(JSON.stringify(custom), 'color_prediction');
+  (await db.run('UPDATE game_configs SET custom_params = ?, updated_at = CURRENT_TIMESTAMP WHERE game_key = ?', [JSON.stringify(custom), 'color_prediction']));
   io.emit('games:config_updated', { gameKey: 'color_prediction' });
   res.json({
     variantOverrides: custom.variantOverrides,
@@ -1374,9 +1314,9 @@ app.post('/api/admin/wingo/override', requireAuth, requireAdmin, (req, res) => {
   });
 });
 
-app.delete('/api/admin/wingo/override', requireAuth, requireAdmin, (req, res) => {
+app.delete('/api/admin/wingo/override', requireAuth, requireAdmin, async (req, res) => {
   const { variant, periodNumber } = req.body || {};
-  const cfg = getGameConfig('color_prediction');
+  const cfg = await getGameConfig('color_prediction');
   const custom = cfg?.custom_params ? { ...cfg.custom_params } : {};
   if (periodNumber && custom.periodOverrides) {
     delete custom.periodOverrides[String(periodNumber)];
@@ -1384,8 +1324,7 @@ app.delete('/api/admin/wingo/override', requireAuth, requireAdmin, (req, res) =>
   if (variant && custom.variantOverrides) {
     delete custom.variantOverrides[variant];
   }
-  db.prepare('UPDATE game_configs SET custom_params = ?, updated_at = CURRENT_TIMESTAMP WHERE game_key = ?')
-    .run(JSON.stringify(custom), 'color_prediction');
+  (await db.run('UPDATE game_configs SET custom_params = ?, updated_at = CURRENT_TIMESTAMP WHERE game_key = ?', [JSON.stringify(custom), 'color_prediction']));
   io.emit('games:config_updated', { gameKey: 'color_prediction' });
   res.json({
     variantOverrides: custom.variantOverrides || {},
@@ -1393,7 +1332,7 @@ app.delete('/api/admin/wingo/override', requireAuth, requireAdmin, (req, res) =>
   });
 });
 
-app.get('/api/admin/bets', requireAuth, requireAdmin, (req, res) => {
+app.get('/api/admin/bets', requireAuth, requireAdmin, async (req, res) => {
   const { gameKey = 'all', userId = 'all', status = 'all', search = '', limit = 250 } = req.query;
   const where = [];
   const params = [];
@@ -1419,20 +1358,20 @@ app.get('/api/admin/bets', requireAuth, requireAdmin, (req, res) => {
   const whereSql = where.length ? `WHERE ${where.join(' AND ')}` : '';
   const maxRows = Math.min(500, Math.max(10, Number(limit) || 250));
 
-  const bets = db.prepare(`
+  const bets = (await db.all(`
     SELECT b.*, u.username, u.phone
     FROM bets b
     LEFT JOIN users u ON u.id = b.user_id
     ${whereSql}
     ORDER BY b.id DESC
     LIMIT ?
-  `).all(...params, maxRows).map((r) => ({
+  `, [...params, maxRows])).map((r) => ({
     ...r,
     choice: r.choice_json ? JSON.parse(r.choice_json) : {},
     outcome: r.outcome_json ? JSON.parse(r.outcome_json) : {}
   }));
 
-  const summary = db.prepare(`
+  const summary = (await db.get(`
     SELECT
       COUNT(*) as totalBets,
       COALESCE(SUM(b.bet_amount), 0) as totalWagered,
@@ -1440,7 +1379,7 @@ app.get('/api/admin/bets', requireAuth, requireAdmin, (req, res) => {
     FROM bets b
     LEFT JOIN users u ON u.id = b.user_id
     ${whereSql}
-  `).get(...params);
+  `, [...params]));
 
   res.json({
     bets,
@@ -1454,32 +1393,30 @@ app.get('/api/admin/bets', requireAuth, requireAdmin, (req, res) => {
 // ============================================================================
 // Coupon & Promo Code Routes (User Redeem + Admin CRUD)
 // ============================================================================
-app.post('/api/promo/redeem', requireAuth, (req, res) => {
+app.post('/api/promo/redeem', requireAuth, async (req, res) => {
   const rawCode = String(req.body.code || '').trim().toUpperCase();
   if (!rawCode) return res.status(400).json({ error: 'Please enter a gift / promo code' });
 
-  const promo = db.prepare('SELECT * FROM promo_codes WHERE UPPER(code) = ? AND is_active = 1').get(rawCode);
+  const promo = (await db.get('SELECT * FROM promo_codes WHERE UPPER(code) = ? AND is_active = 1', [rawCode]));
   if (!promo) return res.status(404).json({ error: 'Invalid or expired gift code' });
   if (promo.used_count >= promo.max_uses) {
     return res.status(400).json({ error: 'This gift code has reached its maximum usage limit' });
   }
 
-  const already = db.prepare('SELECT id FROM promo_redemptions WHERE promo_id = ? AND user_id = ?').get(promo.id, req.user.id);
+  const already = (await db.get('SELECT id FROM promo_redemptions WHERE promo_id = ? AND user_id = ?', [promo.id, req.user.id]));
   if (already) {
     return res.status(400).json({ error: 'You have already redeemed this gift code' });
   }
 
-  db.prepare('INSERT INTO promo_redemptions (promo_id, user_id, code, amount) VALUES (?, ?, ?, ?)').run(
-    promo.id, req.user.id, promo.code, promo.bonus_coins
-  );
-  db.prepare('UPDATE promo_codes SET used_count = used_count + 1 WHERE id = ?').run(promo.id);
-  db.prepare('UPDATE users SET coins = coins + ? WHERE id = ?').run(promo.bonus_coins, req.user.id);
-  db.prepare(`
+  (await db.run('INSERT INTO promo_redemptions (promo_id, user_id, code, amount) VALUES (?, ?, ?, ?)', [promo.id, req.user.id, promo.code, promo.bonus_coins]));
+  (await db.run('UPDATE promo_codes SET used_count = used_count + 1 WHERE id = ?', [promo.id]));
+  (await db.run('UPDATE users SET coins = coins + ? WHERE id = ?', [promo.bonus_coins, req.user.id]));
+  (await db.run(`
     INSERT INTO transactions (user_id, type, amount, payment_method_name, reference_id, admin_note, status)
     VALUES (?, 'admin_credit', ?, 'Gift / Promo Code', ?, 'Promo code redeemed', 'approved')
-  `).run(req.user.id, promo.bonus_coins, promo.code);
+  `, [req.user.id, promo.bonus_coins, promo.code]));
 
-  emitWalletUpdate(req.user.id);
+  await emitWalletUpdate(req.user.id);
   res.json({
     ok: true,
     code: promo.code,
@@ -1488,42 +1425,40 @@ app.post('/api/promo/redeem', requireAuth, (req, res) => {
   });
 });
 
-app.get('/api/promo/history', requireAuth, (req, res) => {
-  const redemptions = db.prepare('SELECT * FROM promo_redemptions WHERE user_id = ? ORDER BY id DESC LIMIT 20').all(req.user.id);
+app.get('/api/promo/history', requireAuth, async (req, res) => {
+  const redemptions = (await db.all('SELECT * FROM promo_redemptions WHERE user_id = ? ORDER BY id DESC LIMIT 20', [req.user.id]));
   res.json({ redemptions });
 });
 
-app.get('/api/admin/promos', requireAuth, requireAdmin, (req, res) => {
-  const promos = db.prepare('SELECT * FROM promo_codes ORDER BY id DESC').all();
+app.get('/api/admin/promos', requireAuth, requireAdmin, async (req, res) => {
+  const promos = (await db.all('SELECT * FROM promo_codes ORDER BY id DESC'));
   res.json({ promos });
 });
 
-app.post('/api/admin/promos', requireAuth, requireAdmin, (req, res) => {
+app.post('/api/admin/promos', requireAuth, requireAdmin, async (req, res) => {
   const code = String(req.body.code || '').trim().toUpperCase();
   const bonusCoins = Number(req.body.bonus_coins);
   const maxUses = Number(req.body.max_uses || 100);
   if (!code || !bonusCoins || bonusCoins <= 0) {
     return res.status(400).json({ error: 'Valid code and bonus amount are required' });
   }
-  const exists = db.prepare('SELECT id FROM promo_codes WHERE UPPER(code) = ?').get(code);
+  const exists = (await db.get('SELECT id FROM promo_codes WHERE UPPER(code) = ?', [code]));
   if (exists) return res.status(409).json({ error: 'Promo code already exists' });
 
-  const info = db.prepare('INSERT INTO promo_codes (code, bonus_coins, max_uses, is_active) VALUES (?, ?, ?, 1)').run(
-    code, bonusCoins, maxUses
-  );
-  const promo = db.prepare('SELECT * FROM promo_codes WHERE id = ?').get(info.lastInsertRowid);
+  const info = (await db.run('INSERT INTO promo_codes (code, bonus_coins, max_uses, is_active) VALUES (?, ?, ?, 1)', [code, bonusCoins, maxUses]));
+  const promo = (await db.get('SELECT * FROM promo_codes WHERE id = ?', [info.lastInsertRowid]));
   res.status(201).json({ promo });
 });
 
-app.put('/api/admin/promos/:id', requireAuth, requireAdmin, (req, res) => {
+app.put('/api/admin/promos/:id', requireAuth, requireAdmin, async (req, res) => {
   const { is_active } = req.body;
-  db.prepare('UPDATE promo_codes SET is_active = ? WHERE id = ?').run(is_active ? 1 : 0, req.params.id);
+  (await db.run('UPDATE promo_codes SET is_active = ? WHERE id = ?', [is_active ? 1 : 0, req.params.id]));
   res.json({ ok: true });
 });
 
-app.delete('/api/admin/promos/:id', requireAuth, requireAdmin, (req, res) => {
-  db.prepare('DELETE FROM promo_redemptions WHERE promo_id = ?').run(req.params.id);
-  db.prepare('DELETE FROM promo_codes WHERE id = ?').run(req.params.id);
+app.delete('/api/admin/promos/:id', requireAuth, requireAdmin, async (req, res) => {
+  (await db.run('DELETE FROM promo_redemptions WHERE promo_id = ?', [req.params.id]));
+  (await db.run('DELETE FROM promo_codes WHERE id = ?', [req.params.id]));
   res.json({ ok: true });
 });
 

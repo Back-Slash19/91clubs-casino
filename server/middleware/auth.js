@@ -15,7 +15,7 @@ export function verifyToken(token) {
   return jwt.verify(token, JWT_SECRET);
 }
 
-export function requireAuth(req, res, next) {
+export async function requireAuth(req, res, next) {
   const header = req.headers.authorization;
   if (!header || !header.startsWith('Bearer ')) {
     return res.status(401).json({ error: 'Authentication required' });
@@ -23,9 +23,10 @@ export function requireAuth(req, res, next) {
   const token = header.slice(7);
   try {
     const decoded = verifyToken(token);
-    const user = db.prepare(
-      'SELECT id, username, email, phone, invite_code, role, coins, status, win_rate_override, max_bet, joining_bonus_received, total_wagered, total_deposited, created_at FROM users WHERE id = ?'
-    ).get(decoded.id);
+    const user = await db.get(
+      'SELECT id, username, email, phone, invite_code, role, coins, status, win_rate_override, max_bet, joining_bonus_received, total_wagered, total_deposited, created_at FROM users WHERE id = ?',
+      [decoded.id]
+    );
     if (!user) {
       return res.status(401).json({ error: 'User not found' });
     }

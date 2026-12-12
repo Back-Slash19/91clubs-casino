@@ -5,8 +5,8 @@ export const ROULETTE_REDS = new Set([
   1, 3, 5, 7, 9, 12, 14, 16, 18, 19, 21, 23, 25, 27, 30, 32, 34, 36
 ]);
 
-export function getGameConfig(gameKey) {
-  const row = db.prepare('SELECT * FROM game_configs WHERE game_key = ?').get(gameKey);
+export async function getGameConfig(gameKey) {
+  const row = await db.get('SELECT * FROM game_configs WHERE game_key = ?', [gameKey]);
   if (!row) return null;
   return {
     ...row,
@@ -16,8 +16,8 @@ export function getGameConfig(gameKey) {
   };
 }
 
-export function consumeManualResult(gameKey) {
-  db.prepare('UPDATE game_configs SET manual_next_result = NULL, updated_at = CURRENT_TIMESTAMP WHERE game_key = ?').run(gameKey);
+export async function consumeManualResult(gameKey) {
+  await db.run('UPDATE game_configs SET manual_next_result = NULL, updated_at = CURRENT_TIMESTAMP WHERE game_key = ?', [gameKey]);
 }
 
 export function getColorForWingoNumber(num) {
@@ -32,8 +32,8 @@ export function periodHashNumber(roundCode = '', variant = '30s') {
   return digest[0] % 10;
 }
 
-export function resolveColorPredictionResult(activeBets = [], variant = '30s', roundCode = '') {
-  const cfg = getGameConfig('color_prediction');
+export async function resolveColorPredictionResult(activeBets = [], variant = '30s', roundCode = '') {
+  const cfg = await getGameConfig('color_prediction');
   const custom = cfg?.custom_params ? { ...cfg.custom_params } : {};
   const periodOverrides = custom.periodOverrides || {};
   const variantOverrides = custom.variantOverrides || {};
@@ -43,8 +43,7 @@ export function resolveColorPredictionResult(activeBets = [], variant = '30s', r
     const num = Number(periodOverrides[roundCode]);
     delete periodOverrides[roundCode];
     custom.periodOverrides = periodOverrides;
-    db.prepare('UPDATE game_configs SET custom_params = ?, updated_at = CURRENT_TIMESTAMP WHERE game_key = ?')
-      .run(JSON.stringify(custom), 'color_prediction');
+    await db.run('UPDATE game_configs SET custom_params = ?, updated_at = CURRENT_TIMESTAMP WHERE game_key = ?', [JSON.stringify(custom), 'color_prediction']);
     return { number: num, colors: getColorForWingoNumber(num), source: 'manual_period' };
   }
 
@@ -53,15 +52,14 @@ export function resolveColorPredictionResult(activeBets = [], variant = '30s', r
     const num = Number(variantOverrides[variant]);
     delete variantOverrides[variant];
     custom.variantOverrides = variantOverrides;
-    db.prepare('UPDATE game_configs SET custom_params = ?, updated_at = CURRENT_TIMESTAMP WHERE game_key = ?')
-      .run(JSON.stringify(custom), 'color_prediction');
+    await db.run('UPDATE game_configs SET custom_params = ?, updated_at = CURRENT_TIMESTAMP WHERE game_key = ?', [JSON.stringify(custom), 'color_prediction']);
     return { number: num, colors: getColorForWingoNumber(num), source: `manual_${variant}` };
   }
 
   // 3. Global manual_next_result fallback
   if (cfg?.manual_next_result && cfg.manual_next_result.number !== undefined) {
     const num = Number(cfg.manual_next_result.number);
-    consumeManualResult('color_prediction');
+    await consumeManualResult('color_prediction');
     return { number: num, colors: getColorForWingoNumber(num), source: 'manual' };
   }
 
@@ -145,11 +143,11 @@ export function calcColorPredictionPayout(choice, amount, winningNumber, winning
   return 0;
 }
 
-export function resolveCrashPoint(activeBets = []) {
-  const cfg = getGameConfig('crash');
+export async function resolveCrashPoint(activeBets = []) {
+  const cfg = await getGameConfig('crash');
   if (cfg?.manual_next_result && cfg.manual_next_result.crashPoint !== undefined) {
     const cp = Math.max(1.0, Number(cfg.manual_next_result.crashPoint));
-    consumeManualResult('crash');
+    await consumeManualResult('crash');
     return { crashPoint: Number(cp.toFixed(2)), source: 'manual' };
   }
 
@@ -192,13 +190,13 @@ export function calcMinesMultiplier(minesCount, revealedSafeCount, houseEdge = 4
   return Number(mult.toFixed(2));
 }
 
-export function shouldMineHit(cfg, user, minesCount, revealedSafeCount) {
+export async function shouldMineHit(cfg, user, minesCount, revealedSafeCount) {
   if (cfg?.manual_next_result?.outcome === 'lose') {
-    consumeManualResult('mines');
+    await consumeManualResult('mines');
     return { isMine: true, source: 'manual' };
   }
   if (cfg?.manual_next_result?.outcome === 'win') {
-    consumeManualResult('mines');
+    await consumeManualResult('mines');
     return { isMine: false, source: 'manual' };
   }
 
@@ -214,7 +212,7 @@ export function shouldMineHit(cfg, user, minesCount, revealedSafeCount) {
   return { isMine: Math.random() < adjustedProb, source: 'auto' };
 }
 
-export function resolveDiceRoll(cfg, user, target, direction) {
+export async function resolveDiceRoll(cfg, user, target, direction) {
   const winChance = direction === 'over' ? 100 - target : target;
   const houseEdge = Number(cfg?.house_edge ?? 3);
   const multiplier = Number(((100 - houseEdge) / Math.max(1, winChance)).toFixed(4));
@@ -224,11 +222,11 @@ export function resolveDiceRoll(cfg, user, target, direction) {
 
   if (cfg?.manual_next_result?.roll !== undefined) {
     roll = Math.min(99.99, Math.max(0, Number(cfg.manual_next_result.roll)));
-    consumeManualResult('dice');
+    await consumeManualResult('dice');
     source = 'manual';
   } else if (cfg?.manual_next_result?.outcome === 'win' || cfg?.manual_next_result?.outcome === 'lose') {
     const forceWin = cfg.manual_next_result.outcome === 'win';
-    consumeManualResult('dice');
+    await consumeManualResult('dice');
     source = 'manual';
     if (forceWin) {
       roll = direction === 'over'
@@ -263,7 +261,7 @@ export function resolveDiceRoll(cfg, user, target, direction) {
   return { roll, won, multiplier, source };
 }
 
-export function resolveSpinWheel(cfg, user) {
+export async function resolveSpinWheel(cfg, user) {
   const segments = cfg?.custom_params?.segments || [
     { label: '0x', multiplier: 0, weight: 32, color: '#334155' },
     { label: '0.5x', multiplier: 0.5, weight: 22, color: '#ef4444' },
@@ -276,7 +274,7 @@ export function resolveSpinWheel(cfg, user) {
 
   if (cfg?.manual_next_result?.segmentIndex !== undefined) {
     const idx = Math.max(0, Math.min(segments.length - 1, Number(cfg.manual_next_result.segmentIndex)));
-    consumeManualResult('wheel');
+    await consumeManualResult('wheel');
     return { segmentIndex: idx, segment: segments[idx], source: 'manual' };
   }
 
@@ -331,10 +329,10 @@ export function calcRoulettePayout(betType, betValue, amount, winningNumber) {
   return 0;
 }
 
-export function resolveRouletteNumber(cfg, bets = [], user = null) {
+export async function resolveRouletteNumber(cfg, bets = [], user = null) {
   if (cfg?.manual_next_result?.number !== undefined) {
     const num = Math.max(0, Math.min(36, Number(cfg.manual_next_result.number)));
-    consumeManualResult('roulette');
+    await consumeManualResult('roulette');
     return { number: num, source: 'manual' };
   }
 
@@ -423,10 +421,10 @@ export function calcK3Payout(bet, dice) {
   return 0;
 }
 
-export function resolveK3(cfg, bets = [], user = null) {
+export async function resolveK3(cfg, bets = [], user = null) {
   if (cfg?.manual_next_result?.dice && Array.isArray(cfg.manual_next_result.dice)) {
     const dice = cfg.manual_next_result.dice.slice(0, 3).map((d) => Math.max(1, Math.min(6, Number(d))));
-    consumeManualResult('k3');
+    await consumeManualResult('k3');
     return { dice, sum: dice[0] + dice[1] + dice[2], source: 'manual' };
   }
   const roll = () => [
@@ -472,10 +470,10 @@ export function calc5DPayout(bet, digits) {
   return 0;
 }
 
-export function resolve5D(cfg, bets = [], user = null) {
+export async function resolve5D(cfg, bets = [], user = null) {
   if (cfg?.manual_next_result?.digits && Array.isArray(cfg.manual_next_result.digits)) {
     const digits = cfg.manual_next_result.digits.slice(0, 5).map((d) => Math.max(0, Math.min(9, Number(d))));
-    consumeManualResult('5d');
+    await consumeManualResult('5d');
     return { digits, sum: digits.reduce((a, b) => a + b, 0), source: 'manual' };
   }
   const roll = () => Array.from({ length: 5 }, () => Math.floor(Math.random() * 10));
