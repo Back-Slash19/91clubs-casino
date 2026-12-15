@@ -16,6 +16,16 @@ export async function apiFetch(path, options = {}) {
 
   const data = await res.json().catch(() => ({}));
   if (!res.ok) {
+    if (
+      typeof window !== 'undefined' &&
+      (data.code === 'RECHARGE_REQUIRED' || String(data.error || '').toLowerCase().includes('recharge'))
+    ) {
+      window.dispatchEvent(
+        new CustomEvent('recharge-required', {
+          detail: { message: data.error || 'Please recharge first to play this game.' }
+        })
+      );
+    }
     throw new Error(data.error || `Request failed (${res.status})`);
   }
   return data;

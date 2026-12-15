@@ -82,6 +82,18 @@ export default function WinGoGame({ onBack, onOpenWallet }) {
   const soundRef = useRef(true);
   soundRef.current = soundOn;
   const [page, setPage] = useState(1);
+  const [totalPages, setTotalPages] = useState(1500);
+  const [pageRows, setPageRows] = useState([]);
+
+  const loadHistoryPage = useCallback(async (v = variant, p = page) => {
+    try {
+      const data = await apiFetch(`/api/games/color/history?variant=${v}&page=${p}&limit=10`);
+      setPageRows(data.items || []);
+      setTotalPages(data.totalPages || 1500);
+    } catch (err) {
+      console.error(err);
+    }
+  }, [variant, page]);
 
   const loadState = useCallback(async (v = variant) => {
     try {
@@ -93,6 +105,7 @@ export default function WinGoGame({ onBack, onOpenWallet }) {
       setSecondsLeft(st.secondsLeft);
       setActiveBets(st.myBets || []);
       setRecent(st.recent || []);
+      if (st.totalPages) setTotalPages(st.totalPages);
       setMyBets((hist.bets || []).filter((b) => b.game_key === 'color_prediction'));
     } catch (err) {
       console.error(err);
@@ -102,6 +115,10 @@ export default function WinGoGame({ onBack, onOpenWallet }) {
   useEffect(() => {
     loadState(variant);
   }, [variant, loadState]);
+
+  useEffect(() => {
+    loadHistoryPage(variant, page);
+  }, [variant, page, loadHistoryPage]);
 
   useEffect(() => {
     Object.values(AUDIO_URLS).forEach(preloadAudio);
@@ -130,6 +147,9 @@ export default function WinGoGame({ onBack, onOpenWallet }) {
       if (d.variant !== variant) return;
       setRecent((prev) => [{ round_code: d.roundCode, result: { number: d.number, colors: d.colors } }, ...prev].slice(0, 20));
       setActiveBets([]);
+      if (page === 1) {
+        loadHistoryPage(variant, 1);
+      }
     };
     const onSettled = (d) => {
       refreshUser();
@@ -251,19 +271,19 @@ export default function WinGoGame({ onBack, onOpenWallet }) {
         </div>
 
         {/* 4 Variant Timer Tabs */}
-        <div className="bg-[#f6f6f6] rounded-xl p-1 grid grid-cols-4 gap-1 shadow-xs">
+        <div className="bg-[#f6f6f6] rounded-xl p-1.5 grid grid-cols-4 gap-1 shadow-xs">
           {VARIANTS.map((v) => (
             <button
               key={v.id}
               onClick={() => { setVariant(v.id); setPage(1); }}
-              className={`py-2 px-1 rounded-xl flex flex-col items-center gap-1 text-[11px] font-bold whitespace-pre-line leading-tight transition ${
+              className={`py-2.5 px-1 rounded-xl flex flex-col items-center gap-1 text-xs font-bold whitespace-pre-line leading-tight transition ${
                 variant === v.id ? 'coral-gradient-v text-white shadow' : 'text-[#768096]'
               }`}
             >
               <img
                 src={variant === v.id ? 'https://91appte.com/assets/png/time_a-f83ed4c7.webp' : 'https://91appte.com/assets/png/time-5d4e96a3.webp'}
                 alt="Timer"
-                className="w-7 h-7 object-contain"
+                className="w-8 h-8 object-contain"
               />
               <span>{v.label}</span>
             </button>
@@ -272,18 +292,18 @@ export default function WinGoGame({ onBack, onOpenWallet }) {
 
         {/* Exact wingoissue-0c200440.webp Ticket */}
         <div
-          className="rounded-2xl p-4 text-white grid grid-cols-2 gap-3 bg-cover bg-center min-h-[115px]"
+          className="rounded-2xl p-4 text-white grid grid-cols-2 gap-3 bg-cover bg-center min-h-[124px]"
           style={{ backgroundImage: 'url(https://91appte.com/assets/png/wingoissue-0c200440.webp)' }}
         >
-          <div className="pr-3 flex flex-col justify-between">
+          <div className="pr-2 flex flex-col justify-between">
             <button
               type="button"
               onClick={() => setShowHowToPlay(true)}
-              className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full border border-white/80 text-[11px] font-semibold w-fit"
+              className="inline-flex items-center gap-1 px-3 py-1 rounded-full border border-white/80 text-xs font-semibold w-fit"
             >
               <HelpCircle className="w-3.5 h-3.5" /> How to play
             </button>
-            <div className="text-xs font-bold mt-2">Win Go {variant}</div>
+            <div className="text-sm font-bold mt-2">Win Go {variant}</div>
             <div className="flex gap-1.5 mt-2">
               {recent.slice(0, 5).map((r, i) => (
                 <BallIcon key={i} num={r.result.number} size="sm" />
@@ -292,15 +312,15 @@ export default function WinGoGame({ onBack, onOpenWallet }) {
           </div>
 
           <div className="text-right flex flex-col justify-between">
-            <div className="text-xs font-semibold">Time remaining</div>
-            <div className="flex justify-end gap-1 my-1.5 font-mono text-xl font-black">
+            <div className="text-sm font-semibold">Time remaining</div>
+            <div className="flex justify-end gap-1 my-1.5 font-mono text-2xl font-black">
               <span className="bg-[#f7f8ff] text-[#1e2637] px-2 py-1 rounded">{minStr[0]}</span>
               <span className="bg-white text-[#1e2637] px-2 py-1 rounded">{minStr[1]}</span>
               <span className="px-0.5">:</span>
               <span className="bg-white text-[#1e2637] px-2 py-1 rounded">{secStr[0]}</span>
               <span className="bg-[#f7f8ff] text-[#1e2637] px-2 py-1 rounded">{secStr[1]}</span>
             </div>
-            <div className="font-mono text-xs font-bold tracking-wide">{roundCode}</div>
+            <div className="font-mono text-sm font-bold tracking-wide">{roundCode}</div>
           </div>
         </div>
 
@@ -318,13 +338,13 @@ export default function WinGoGame({ onBack, onOpenWallet }) {
           )}
 
           <div className="grid grid-cols-3 gap-2.5">
-            <button onClick={() => openSlip('color', 'green', 'Green', 'bg-[#18b660]')} className="py-2.5 rounded-tr-xl rounded-bl-xl bg-[#18b660] text-white font-bold text-sm shadow">
+            <button onClick={() => openSlip('color', 'green', 'Green', 'bg-[#18b660]')} className="py-3 rounded-tr-xl rounded-bl-xl bg-[#18b660] text-white font-bold text-base shadow">
               Green
             </button>
-            <button onClick={() => openSlip('color', 'violet', 'Violet', 'bg-[#c86eff]')} className="py-2.5 rounded-md bg-[#c86eff] text-white font-bold text-sm shadow">
+            <button onClick={() => openSlip('color', 'violet', 'Violet', 'bg-[#c86eff]')} className="py-3 rounded-md bg-[#c86eff] text-white font-bold text-base shadow">
               Violet
             </button>
-            <button onClick={() => openSlip('color', 'red', 'Red', 'bg-[#fb5b5b]')} className="py-2.5 rounded-tl-xl rounded-br-xl bg-[#fb5b5b] text-white font-bold text-sm shadow">
+            <button onClick={() => openSlip('color', 'red', 'Red', 'bg-[#fb5b5b]')} className="py-3 rounded-tl-xl rounded-br-xl bg-[#fb5b5b] text-white font-bold text-base shadow">
               Red
             </button>
           </div>
@@ -348,7 +368,7 @@ export default function WinGoGame({ onBack, onOpenWallet }) {
                 const rand = Math.floor(Math.random() * 10);
                 openSlip('number', rand, `Random #${rand}`, 'bg-[#f95959]');
               }}
-              className="px-3 py-1.5 rounded-lg border border-[#fb5b5b] text-[#fb5b5b] text-xs font-bold shrink-0"
+              className="px-3.5 py-2 rounded-lg border border-[#fb5b5b] text-[#fb5b5b] text-sm font-bold shrink-0"
             >
               Random
             </button>
@@ -356,7 +376,7 @@ export default function WinGoGame({ onBack, onOpenWallet }) {
               <button
                 key={m}
                 onClick={() => setMultChip(m)}
-                className={`px-2.5 py-1.5 rounded-lg text-xs font-bold shrink-0 ${
+                className={`px-3 py-2 rounded-lg text-sm font-bold shrink-0 ${
                   multChip === m ? 'bg-[#18b660] text-white' : 'bg-[#f7f8ff] text-[#768096]'
                 }`}
               >
@@ -366,10 +386,10 @@ export default function WinGoGame({ onBack, onOpenWallet }) {
           </div>
 
           <div className="grid grid-cols-2 rounded-full overflow-hidden shadow">
-            <button onClick={() => openSlip('size', 'big', 'Big', 'bg-[#ffa82e]')} className="py-3 bg-[#ffa82e] text-white font-bold text-sm">
+            <button onClick={() => openSlip('size', 'big', 'Big', 'bg-[#ffa82e]')} className="py-3.5 bg-[#ffa82e] text-white font-bold text-base">
               Big
             </button>
-            <button onClick={() => openSlip('size', 'small', 'Small', 'bg-[#6da7f4]')} className="py-3 bg-[#6da7f4] text-white font-bold text-sm">
+            <button onClick={() => openSlip('size', 'small', 'Small', 'bg-[#6da7f4]')} className="py-3.5 bg-[#6da7f4] text-white font-bold text-base">
               Small
             </button>
           </div>
@@ -399,7 +419,7 @@ export default function WinGoGame({ onBack, onOpenWallet }) {
             <button
               key={t.id}
               onClick={() => setHistoryTab(t.id)}
-              className={`py-2.5 rounded-xl text-xs font-bold transition ${
+              className={`py-3 rounded-xl text-sm font-bold transition ${
                 historyTab === t.id ? 'coral-gradient text-white shadow' : 'bg-white text-[#768096]'
               }`}
             >
@@ -412,20 +432,20 @@ export default function WinGoGame({ onBack, onOpenWallet }) {
         <div className="card-91 overflow-hidden">
           {historyTab === 'game' && (
             <div>
-              <table className="w-full text-xs text-center">
+              <table className="w-full text-sm text-center">
                 <thead className="bg-[#f95959] text-white">
                   <tr>
-                    <th className="py-2.5">Period</th>
-                    <th className="py-2.5">Number</th>
-                    <th className="py-2.5">Big Small</th>
-                    <th className="py-2.5">Color</th>
+                    <th className="py-3">Period</th>
+                    <th className="py-3">Number</th>
+                    <th className="py-3">Big Small</th>
+                    <th className="py-3">Color</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
-                  {recent.length === 0 ? (
-                    <tr><td colSpan={4} className="py-6 text-[#768096]">Waiting for first draw...</td></tr>
+                  {pageRows.length === 0 ? (
+                    <tr><td colSpan={4} className="py-6 text-[#768096]">Loading periods...</td></tr>
                   ) : (
-                    recent.slice((page - 1) * 10, page * 10).map((r, i) => {
+                    pageRows.map((r, i) => {
                       const num = r.result.number;
                       const numCls =
                         num === 0
@@ -436,16 +456,16 @@ export default function WinGoGame({ onBack, onOpenWallet }) {
                           ? 'text-[#18b660]'
                           : 'text-[#fb5b5b]';
                       return (
-                        <tr key={i} className="bg-white">
-                          <td className="py-2.5 font-mono text-[#1e2637]">{r.round_code}</td>
-                          <td className={`py-2.5 font-black text-base ${numCls}`}>{num}</td>
-                          <td className="py-2.5 font-semibold text-[#1e2637]">{num >= 5 ? 'Big' : 'Small'}</td>
-                          <td className="py-2.5">
-                            <div className="flex justify-center gap-1">
+                        <tr key={r.round_code || i} className="bg-white">
+                          <td className="py-3 font-mono text-xs sm:text-sm font-semibold text-[#1e2637]">{r.round_code}</td>
+                          <td className={`py-3 font-black text-lg ${numCls}`}>{num}</td>
+                          <td className="py-3 font-bold text-[#1e2637]">{num >= 5 ? 'Big' : 'Small'}</td>
+                          <td className="py-3">
+                            <div className="flex justify-center gap-1.5">
                               {r.result.colors.map((c) => (
                                 <span
                                   key={c}
-                                  className={`w-3 h-3 rounded-full ${
+                                  className={`w-3.5 h-3.5 rounded-full ${
                                     c === 'green' ? 'bg-[#18b660]' : c === 'red' ? 'bg-[#fb5b5b]' : 'bg-[#b658fe]'
                                   }`}
                                 />
@@ -459,21 +479,21 @@ export default function WinGoGame({ onBack, onOpenWallet }) {
                 </tbody>
               </table>
 
-              <div className="p-3 bg-white border-t border-slate-100 flex items-center justify-center gap-6 text-xs">
+              <div className="p-3.5 bg-white border-t border-slate-100 flex items-center justify-center gap-6 text-sm">
                 <button
                   disabled={page <= 1}
                   onClick={() => setPage((p) => Math.max(1, p - 1))}
-                  className="w-8 h-8 rounded-lg bg-[#f6f6f6] text-[#768096] font-bold disabled:opacity-40"
+                  className="w-9 h-9 rounded-lg bg-[#f6f6f6] text-[#768096] font-bold disabled:opacity-40"
                 >
                   &lt;
                 </button>
-                <span className="font-semibold text-[#1e2637]">
-                  {page}/{Math.max(1, Math.ceil(recent.length / 10))}
+                <span className="font-bold text-[#1e2637]">
+                  {page}/{totalPages}
                 </span>
                 <button
-                  disabled={page >= Math.ceil(recent.length / 10)}
-                  onClick={() => setPage((p) => p + 1)}
-                  className="w-8 h-8 rounded-lg bg-[#f95959] text-white font-bold disabled:opacity-40"
+                  disabled={page >= totalPages}
+                  onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+                  className="w-9 h-9 rounded-lg bg-[#f95959] text-white font-bold disabled:opacity-40"
                 >
                   &gt;
                 </button>

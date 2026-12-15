@@ -319,6 +319,15 @@ export default function UserDashboard({ onSwitchToAdmin }) {
     setNotifications((prev) => prev.map((n) => ({ ...n, is_read: 1 })));
   };
 
+  useEffect(() => {
+    const onOpenRecharge = () => {
+      setActiveGame(null);
+      setWalletView('deposit');
+    };
+    window.addEventListener('open-recharge-wallet', onOpenRecharge);
+    return () => window.removeEventListener('open-recharge-wallet', onOpenRecharge);
+  }, []);
+
   if (walletView) {
     return <Wallet91View initialSubView={walletView} onBack={() => setWalletView(null)} />;
   }

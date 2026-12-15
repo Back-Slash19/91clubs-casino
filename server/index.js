@@ -343,8 +343,11 @@ async function validateAndDeductBet(user, gameKey, rawAmount) {
     return { error: `Bet must be between ${cfg.min_bet} and ${effectiveMax} coins`, status: 400 };
   }
   const freshUser = (await db.get('SELECT * FROM users WHERE id = ?', [user.id]));
+  if (freshUser.role !== 'admin' && Number(freshUser.total_deposited || 0) <= 0) {
+    return { error: 'Please recharge first to bet on any game.', code: 'RECHARGE_REQUIRED', status: 403 };
+  }
   if (freshUser.coins < amount) {
-    return { error: 'Insufficient coins', status: 400 };
+    return { error: 'Insufficient coins. Please recharge to play.', code: 'RECHARGE_REQUIRED', status: 400 };
   }
   (await db.run('UPDATE users SET coins = coins - ?, total_wagered = total_wagered + ? WHERE id = ?', [amount, amount, user.id]));
   await emitWalletUpdate(user.id);
@@ -384,27 +387,50 @@ const GAME_SERIES_CODES = {
 
 const dailySerialCounters = new Map();
 
+function getISTComponents(date = new Date()) {
+  const istMs = date.getTime() + 330 * 60 * 1000;
+  const d = new Date(istMs);
+  const yyyy = d.getUTCFullYear();
+  const mm = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const dd = String(d.getUTCDate()).padStart(2, '0');
+  const hours = d.getUTCHours();
+  const minutes = d.getUTCMinutes();
+  const seconds = d.getUTCSeconds();
+  return {
+    ymd: `${yyyy}${mm}${dd}`,
+    secsToday: hours * 3600 + minutes * 60 + seconds
+  };
+}
+
+function getTimedPeriodInfo(seriesKey, durationSeconds, date = new Date()) {
+  const gameCode = GAME_SERIES_CODES[seriesKey] || '10000';
+  const { ymd, secsToday } = getISTComponents(date);
+  const slot = Math.floor(secsToday / durationSeconds) + 1;
+  const secondsLeft = durationSeconds - (secsToday % durationSeconds);
+  return {
+    roundCode: `${ymd}${gameCode}${String(slot).padStart(4, '0')}`,
+    secondsLeft,
+    slot
+  };
+}
+
+function getPeriodCodeAtOffset(seriesKey, durationSeconds, stepsBack, baseDate = new Date()) {
+  const targetDate = new Date(baseDate.getTime() - stepsBack * durationSeconds * 1000);
+  return getTimedPeriodInfo(seriesKey, durationSeconds, targetDate).roundCode;
+}
+
 function getTodayYMD() {
-  const now = new Date();
-  const yyyy = now.getFullYear();
-  const mm = String(now.getMonth() + 1).padStart(2, '0');
-  const dd = String(now.getDate()).padStart(2, '0');
-  return { now, ymd: `${yyyy}${mm}${dd}` };
+  const { ymd } = getISTComponents(new Date());
+  return { now: new Date(), ymd };
 }
 
 async function generateSeriesPeriod(seriesKey, durationSeconds = null) {
-  const gameCode = GAME_SERIES_CODES[seriesKey] || '10000';
-  const { now, ymd } = getTodayYMD();
-  const prefix = `${ymd}${gameCode}`;
-
   if (durationSeconds) {
-    const secsToday = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
-    const slot = Math.floor(secsToday / durationSeconds) + 1;
-    const prev = dailySerialCounters.get(prefix) || 0;
-    const next = Math.max(slot, prev + 1);
-    dailySerialCounters.set(prefix, next);
-    return `${prefix}${String(next).padStart(4, '0')}`;
+    return getTimedPeriodInfo(seriesKey, durationSeconds, new Date()).roundCode;
   }
+  const gameCode = GAME_SERIES_CODES[seriesKey] || '10000';
+  const { ymd } = getTodayYMD();
+  const prefix = `${ymd}${gameCode}`;
 
   let current = dailySerialCounters.get(prefix);
   if (current === undefined) {
@@ -432,45 +458,47 @@ const WINGO_VARIANTS = {
 };
 
 const colorStates = Object.fromEntries(
-  await Promise.all(
-    Object.entries(WINGO_VARIANTS).map(async ([v, dur]) => [
+  Object.entries(WINGO_VARIANTS).map(([v, dur]) => {
+    const info = getTimedPeriodInfo(`wingo_${v}`, dur, new Date());
+    return [
       v,
       {
         variant: v,
         duration: dur,
-        roundCode: await generateSeriesPeriod(`wingo_${v}`, dur),
-        secondsLeft: dur,
+        roundCode: info.roundCode,
+        secondsLeft: info.secondsLeft,
         bets: []
       }
-    ])
-  )
+    ];
+  })
 );
 
 function startColorPredictionLoop() {
   setInterval(async () => {
+    const now = new Date();
     for (const [v, st] of Object.entries(colorStates)) {
-      st.secondsLeft -= 1;
-      io.emit('color:tick', {
-        variant: v,
-        roundCode: st.roundCode,
-        secondsLeft: st.secondsLeft,
-        betsCount: st.bets.length
-      });
+      const currentInfo = getTimedPeriodInfo(`wingo_${v}`, st.duration, now);
 
-      if (st.secondsLeft <= 0) {
+      if (currentInfo.roundCode !== st.roundCode) {
+        const settledCode = st.roundCode;
+        const settledBets = [...st.bets];
+        st.roundCode = currentInfo.roundCode;
+        st.secondsLeft = currentInfo.secondsLeft;
+        st.bets = [];
+
         const result = await resolveColorPredictionResult(
-          st.bets.map((b) => ({
+          settledBets.map((b) => ({
             choice: { betType: b.betType, value: b.value },
             amount: b.amount,
             winRateOverride: b.winRateOverride
           })),
           v,
-          st.roundCode
+          settledCode
         );
 
-        (await db.run('INSERT INTO game_rounds (game_key, round_code, result_json, source) VALUES (?, ?, ?, ?)', [`color_prediction_${v}`, st.roundCode, JSON.stringify(result), result.source]));
+        await db.run('INSERT INTO game_rounds (game_key, round_code, result_json, source) VALUES (?, ?, ?, ?)', [`color_prediction_${v}`, settledCode, JSON.stringify(result), result.source]);
 
-        for (const b of st.bets) {
+        for (const b of settledBets) {
           const payout = calcColorPredictionPayout(
             { betType: b.betType, value: b.value },
             b.amount,
@@ -481,7 +509,7 @@ function startColorPredictionLoop() {
           await recordBet({
             userId: b.userId,
             gameKey: 'color_prediction',
-            roundCode: st.roundCode,
+            roundCode: settledCode,
             betAmount: b.amount,
             payout,
             choice: { variant: v, betType: b.betType, value: b.value },
@@ -490,7 +518,7 @@ function startColorPredictionLoop() {
           });
           io.to(`user:${b.userId}`).emit('color:settled', {
             variant: v,
-            roundCode: st.roundCode,
+            roundCode: settledCode,
             payout,
             betAmount: b.amount,
             status,
@@ -500,32 +528,80 @@ function startColorPredictionLoop() {
 
         io.emit('color:result', {
           variant: v,
-          roundCode: st.roundCode,
+          roundCode: settledCode,
           ...result
         });
-
-        st.roundCode = await generateSeriesPeriod(`wingo_${v}`, st.duration);
-        st.secondsLeft = st.duration;
-        st.bets = [];
+      } else {
+        st.secondsLeft = currentInfo.secondsLeft;
       }
+
+      io.emit('color:tick', {
+        variant: v,
+        roundCode: st.roundCode,
+        secondsLeft: st.secondsLeft,
+        betsCount: st.bets.length
+      });
     }
   }, 1000);
+}
+
+async function getWingoHistoryPage(variant, page = 1, limit = 10) {
+  const dur = WINGO_VARIANTS[variant] || 30;
+  const safePage = Math.max(1, Math.min(1500, Number(page) || 1));
+  const safeLimit = Math.max(1, Math.min(50, Number(limit) || 10));
+  const startStep = (safePage - 1) * safeLimit + 1;
+  const now = new Date();
+  const codes = [];
+  for (let i = 0; i < safeLimit; i++) {
+    codes.push(getPeriodCodeAtOffset(`wingo_${variant}`, dur, startStep + i, now));
+  }
+  const placeholders = codes.map(() => '?').join(', ');
+  const rows = await db.all(
+    `SELECT round_code, result_json, created_at FROM game_rounds WHERE game_key IN (?, ?) AND round_code IN (${placeholders})`,
+    [`color_prediction_${variant}`, variant === '30s' ? 'color_prediction' : `color_prediction_${variant}`, ...codes]
+  );
+  const byCode = new Map(rows.map((r) => [r.round_code, JSON.parse(r.result_json)]));
+  const items = codes.map((code) => {
+    const dbRes = byCode.get(code);
+    if (dbRes) {
+      return { round_code: code, result: dbRes };
+    }
+    const num = periodHashNumber(code, variant);
+    return {
+      round_code: code,
+      result: { number: num, colors: getColorForWingoNumber(num), source: 'period_hash' }
+    };
+  });
+  return {
+    variant,
+    page: safePage,
+    totalPages: 1500,
+    items
+  };
 }
 
 app.get('/api/games/color/state', requireAuth, async (req, res) => {
   const variant = WINGO_VARIANTS[req.query.variant] ? req.query.variant : '30s';
   const st = colorStates[variant];
   const myBets = st.bets.filter((b) => b.userId === req.user.id);
-  const recent = (await db.all('SELECT round_code, result_json, created_at FROM game_rounds WHERE game_key IN (?, ?) ORDER BY id DESC LIMIT 20', [`color_prediction_${variant}`, variant === '30s' ? 'color_prediction' : `color_prediction_${variant}`]))
-    .map((r) => ({ ...r, result: JSON.parse(r.result_json) }));
+  const hist = await getWingoHistoryPage(variant, 1, 20);
 
   res.json({
     variant,
     roundCode: st.roundCode,
     secondsLeft: st.secondsLeft,
     myBets,
-    recent
+    recent: hist.items,
+    totalPages: 1500
   });
+});
+
+app.get('/api/games/color/history', requireAuth, async (req, res) => {
+  const variant = WINGO_VARIANTS[req.query.variant] ? req.query.variant : '30s';
+  const page = Number(req.query.page || 1);
+  const limit = Number(req.query.limit || 10);
+  const data = await getWingoHistoryPage(variant, page, limit);
+  res.json(data);
 });
 
 app.post('/api/games/color/bet', requireAuth, async (req, res) => {
@@ -539,7 +615,7 @@ app.post('/api/games/color/bet', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'Invalid bet type' });
   }
   const check = await validateAndDeductBet(req.user, 'color_prediction', amount);
-  if (check.error) return res.status(check.status).json({ error: check.error });
+  if (check.error) return res.status(check.status).json({ error: check.error, code: check.code });
 
   const bet = {
     userId: req.user.id,
@@ -586,6 +662,27 @@ function startCrashLoop() {
     } else if (crashState.phase === 'flying') {
       // Smooth exponential growth
       crashState.multiplier = Number((crashState.multiplier * 1.015 + 0.005).toFixed(2));
+
+      // Process auto-cashouts before checking crash
+      for (const [, b] of crashState.bets.entries()) {
+        if (!b.cashedOut && b.autoCashout && crashState.multiplier >= b.autoCashout && b.autoCashout <= crashState.crashPoint) {
+          b.cashedOut = true;
+          b.cashoutMultiplier = Number(b.autoCashout.toFixed(2));
+          b.payout = Number((b.amount * b.cashoutMultiplier).toFixed(2));
+          await recordBet({
+            userId: b.userId,
+            gameKey: 'crash',
+            roundCode: crashState.roundCode,
+            betAmount: b.amount,
+            payout: b.payout,
+            choice: { slot: b.slot, cashoutAt: b.cashoutMultiplier, auto: true },
+            outcome: { cashedOut: true, multiplier: b.cashoutMultiplier },
+            status: 'won'
+          });
+          io.to(`user:${b.userId}`).emit('crash:cashout', { slot: b.slot, bet: b });
+        }
+      }
+
       if (crashState.multiplier >= crashState.crashPoint) {
         crashState.multiplier = crashState.crashPoint;
         crashState.phase = 'crashed';
@@ -602,7 +699,7 @@ function startCrashLoop() {
               roundCode: crashState.roundCode,
               betAmount: b.amount,
               payout: 0,
-              choice: { action: 'crash_bet' },
+              choice: { action: 'crash_bet', slot: b.slot },
               outcome: { crashPoint: crashState.crashPoint },
               status: 'lost'
             });
@@ -636,14 +733,17 @@ function startCrashLoop() {
 }
 
 app.get('/api/games/crash/state', requireAuth, async (req, res) => {
-  const recent = (await db.all('SELECT round_code, result_json, created_at FROM game_rounds WHERE game_key = ? ORDER BY id DESC LIMIT 15', ['crash'])).map((r) => ({ ...r, result: JSON.parse(r.result_json) }));
+  const recent = (await db.all('SELECT round_code, result_json, created_at FROM game_rounds WHERE game_key = ? ORDER BY id DESC LIMIT 20', ['crash'])).map((r) => ({ ...r, result: JSON.parse(r.result_json) }));
+  const bet1 = crashState.bets.get(`${req.user.id}:1`) || null;
+  const bet2 = crashState.bets.get(`${req.user.id}:2`) || null;
 
   res.json({
     roundCode: crashState.roundCode,
     phase: crashState.phase,
     countdown: Math.max(0, Number(crashState.countdown.toFixed(1))),
     multiplier: crashState.multiplier,
-    myBet: crashState.bets.get(req.user.id) || null,
+    myBet: bet1,
+    myBets: { 1: bet1, 2: bet2 },
     recent
   });
 });
@@ -652,30 +752,55 @@ app.post('/api/games/crash/bet', requireAuth, async (req, res) => {
   if (crashState.phase !== 'betting') {
     return res.status(400).json({ error: 'Betting is only open before takeoff' });
   }
-  if (crashState.bets.has(req.user.id)) {
-    return res.status(400).json({ error: 'You already placed a bet for this round' });
+  const slot = Number(req.body.slot) === 2 ? 2 : 1;
+  const betKey = `${req.user.id}:${slot}`;
+  if (crashState.bets.has(betKey)) {
+    return res.status(400).json({ error: `Bet ${slot} is already placed for this round` });
   }
   const check = await validateAndDeductBet(req.user, 'crash', req.body.amount);
-  if (check.error) return res.status(check.status).json({ error: check.error });
+  if (check.error) return res.status(check.status).json({ error: check.error, code: check.code });
+
+  const autoCashoutRaw = Number(req.body.autoCashout);
+  const autoCashout = Number.isFinite(autoCashoutRaw) && autoCashoutRaw >= 1.01 ? Number(autoCashoutRaw.toFixed(2)) : null;
 
   const bet = {
+    slot,
     userId: req.user.id,
     username: req.user.username,
     amount: check.amount,
+    autoCashout,
     winRateOverride: req.user.win_rate_override,
     cashedOut: false,
     cashoutMultiplier: null,
     payout: 0
   };
-  crashState.bets.set(req.user.id, bet);
-  res.json({ ok: true, bet });
+  crashState.bets.set(betKey, bet);
+  res.json({ ok: true, slot, bet });
+});
+
+app.post('/api/games/crash/cancel', requireAuth, async (req, res) => {
+  if (crashState.phase !== 'betting') {
+    return res.status(400).json({ error: 'Cannot cancel after takeoff' });
+  }
+  const slot = Number(req.body.slot) === 2 ? 2 : 1;
+  const betKey = `${req.user.id}:${slot}`;
+  const bet = crashState.bets.get(betKey);
+  if (!bet) {
+    return res.status(400).json({ error: 'No active bet to cancel' });
+  }
+  crashState.bets.delete(betKey);
+  await db.run('UPDATE users SET coins = coins + ?, total_wagered = CASE WHEN total_wagered >= ? THEN total_wagered - ? ELSE 0 END WHERE id = ?', [bet.amount, bet.amount, bet.amount, req.user.id]);
+  await emitWalletUpdate(req.user.id);
+  res.json({ ok: true, slot });
 });
 
 app.post('/api/games/crash/cashout', requireAuth, async (req, res) => {
   if (crashState.phase !== 'flying') {
     return res.status(400).json({ error: 'Cannot cash out right now' });
   }
-  const bet = crashState.bets.get(req.user.id);
+  const slot = Number(req.body.slot) === 2 ? 2 : 1;
+  const betKey = `${req.user.id}:${slot}`;
+  const bet = crashState.bets.get(betKey);
   if (!bet || bet.cashedOut) {
     return res.status(400).json({ error: 'No active bet to cash out' });
   }
@@ -689,12 +814,12 @@ app.post('/api/games/crash/cashout', requireAuth, async (req, res) => {
     roundCode: crashState.roundCode,
     betAmount: bet.amount,
     payout: bet.payout,
-    choice: { cashoutAt: bet.cashoutMultiplier },
+    choice: { slot, cashoutAt: bet.cashoutMultiplier },
     outcome: { cashedOut: true, multiplier: bet.cashoutMultiplier },
     status: 'won'
   });
 
-  res.json({ ok: true, bet });
+  res.json({ ok: true, slot, bet });
 });
 
 // ============================================================================
@@ -716,7 +841,7 @@ app.post('/api/games/mines/start', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'Mines count must be between 1 and 24' });
   }
   const check = await validateAndDeductBet(req.user, 'mines', req.body.amount);
-  if (check.error) return res.status(check.status).json({ error: check.error });
+  if (check.error) return res.status(check.status).json({ error: check.error, code: check.code });
 
   const session = {
     amount: check.amount,
@@ -812,7 +937,7 @@ app.post('/api/games/dice/play', requireAuth, async (req, res) => {
     return res.status(400).json({ error: 'Target must be between 2 and 98' });
   }
   const check = await validateAndDeductBet(req.user, 'dice', req.body.amount);
-  if (check.error) return res.status(check.status).json({ error: check.error });
+  if (check.error) return res.status(check.status).json({ error: check.error, code: check.code });
 
   const { roll, won, multiplier, source } = await resolveDiceRoll(check.cfg, req.user, target, direction);
   const payout = won ? Number((check.amount * multiplier).toFixed(2)) : 0;
@@ -836,7 +961,7 @@ app.post('/api/games/dice/play', requireAuth, async (req, res) => {
 // ============================================================================
 app.post('/api/games/wheel/spin', requireAuth, async (req, res) => {
   const check = await validateAndDeductBet(req.user, 'wheel', req.body.amount);
-  if (check.error) return res.status(check.status).json({ error: check.error });
+  if (check.error) return res.status(check.status).json({ error: check.error, code: check.code });
 
   const { segmentIndex, segment, source } = await resolveSpinWheel(check.cfg, req.user);
   const payout = Number((check.amount * segment.multiplier).toFixed(2));
@@ -867,7 +992,7 @@ app.post('/api/games/roulette/spin', requireAuth, async (req, res) => {
 
   const totalAmount = bets.reduce((sum, b) => sum + Number(b.amount || 0), 0);
   const check = await validateAndDeductBet(req.user, 'roulette', totalAmount);
-  if (check.error) return res.status(check.status).json({ error: check.error });
+  if (check.error) return res.status(check.status).json({ error: check.error, code: check.code });
 
   const { number, source } = await resolveRouletteNumber(check.cfg, bets, req.user);
   const color = number === 0 ? 'green' : ROULETTE_REDS.has(number) ? 'red' : 'black';
@@ -905,7 +1030,7 @@ app.post('/api/games/k3/play', requireAuth, async (req, res) => {
   }
   const totalAmount = bets.reduce((s, b) => s + Number(b.amount || 0), 0);
   const check = await validateAndDeductBet(req.user, 'k3', totalAmount);
-  if (check.error) return res.status(check.status).json({ error: check.error });
+  if (check.error) return res.status(check.status).json({ error: check.error, code: check.code });
 
   const { dice, sum, source } = await resolveK3(check.cfg, bets, req.user);
   let totalPayout = 0;
@@ -928,7 +1053,7 @@ app.post('/api/games/5d/play', requireAuth, async (req, res) => {
   }
   const totalAmount = bets.reduce((s, b) => s + Number(b.amount || 0), 0);
   const check = await validateAndDeductBet(req.user, '5d', totalAmount);
-  if (check.error) return res.status(check.status).json({ error: check.error });
+  if (check.error) return res.status(check.status).json({ error: check.error, code: check.code });
 
   const { digits, sum, source } = await resolve5D(check.cfg, bets, req.user);
   let totalPayout = 0;
@@ -947,7 +1072,7 @@ app.post('/api/games/5d/play', requireAuth, async (req, res) => {
 app.post('/api/games/trx/play', requireAuth, async (req, res) => {
   const { betType, value, amount } = req.body;
   const check = await validateAndDeductBet(req.user, 'trx_wingo', amount);
-  if (check.error) return res.status(check.status).json({ error: check.error });
+  if (check.error) return res.status(check.status).json({ error: check.error, code: check.code });
 
   const resWin = await resolveColorPredictionResult([{ choice: { betType, value }, amount: check.amount, winRateOverride: req.user.win_rate_override }]);
   const payout = calcColorPredictionPayout({ betType, value }, check.amount, resWin.number, resWin.colors);
@@ -970,7 +1095,7 @@ app.post('/api/games/motorace/play', requireAuth, async (req, res) => {
   }
   const totalAmount = bets.reduce((s, b) => s + Number(b.amount || 0), 0);
   const check = await validateAndDeductBet(req.user, 'motorace', totalAmount);
-  if (check.error) return res.status(check.status).json({ error: check.error });
+  if (check.error) return res.status(check.status).json({ error: check.error, code: check.code });
 
   const { ranking, source } = resolveMotoRace(check.cfg, bets, req.user);
   let totalPayout = 0;
