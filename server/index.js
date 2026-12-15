@@ -474,8 +474,13 @@ const colorStates = Object.fromEntries(
 );
 
 function startColorPredictionLoop() {
-  setInterval(async () => {
-    const now = new Date();
+  let lastTickSec = Math.floor(Date.now() / 1000);
+  setInterval(() => {
+    const secNow = Math.floor(Date.now() / 1000);
+    if (secNow === lastTickSec) return;
+    lastTickSec = secNow;
+    const now = new Date(secNow * 1000);
+
     for (const [v, st] of Object.entries(colorStates)) {
       const currentInfo = getTimedPeriodInfo(`wingo_${v}`, st.duration, now);
 
@@ -486,51 +491,60 @@ function startColorPredictionLoop() {
         st.secondsLeft = currentInfo.secondsLeft;
         st.bets = [];
 
-        const result = await resolveColorPredictionResult(
-          settledBets.map((b) => ({
-            choice: { betType: b.betType, value: b.value },
-            amount: b.amount,
-            winRateOverride: b.winRateOverride
-          })),
-          v,
-          settledCode
-        );
+        void (async () => {
+          try {
+            const result = await resolveColorPredictionResult(
+              settledBets.map((b) => ({
+                choice: { betType: b.betType, value: b.value },
+                amount: b.amount,
+                winRateOverride: b.winRateOverride
+              })),
+              v,
+              settledCode
+            );
 
-        await db.run('INSERT INTO game_rounds (game_key, round_code, result_json, source) VALUES (?, ?, ?, ?)', [`color_prediction_${v}`, settledCode, JSON.stringify(result), result.source]);
+            await db.run(
+              'INSERT INTO game_rounds (game_key, round_code, result_json, source) VALUES (?, ?, ?, ?)',
+              [`color_prediction_${v}`, settledCode, JSON.stringify(result), result.source]
+            );
 
-        for (const b of settledBets) {
-          const payout = calcColorPredictionPayout(
-            { betType: b.betType, value: b.value },
-            b.amount,
-            result.number,
-            result.colors
-          );
-          const status = payout > 0 ? 'won' : 'lost';
-          await recordBet({
-            userId: b.userId,
-            gameKey: 'color_prediction',
-            roundCode: settledCode,
-            betAmount: b.amount,
-            payout,
-            choice: { variant: v, betType: b.betType, value: b.value },
-            outcome: result,
-            status
-          });
-          io.to(`user:${b.userId}`).emit('color:settled', {
-            variant: v,
-            roundCode: settledCode,
-            payout,
-            betAmount: b.amount,
-            status,
-            result
-          });
-        }
+            for (const b of settledBets) {
+              const payout = calcColorPredictionPayout(
+                { betType: b.betType, value: b.value },
+                b.amount,
+                result.number,
+                result.colors
+              );
+              const status = payout > 0 ? 'won' : 'lost';
+              await recordBet({
+                userId: b.userId,
+                gameKey: 'color_prediction',
+                roundCode: settledCode,
+                betAmount: b.amount,
+                payout,
+                choice: { variant: v, betType: b.betType, value: b.value },
+                outcome: result,
+                status
+              });
+              io.to(`user:${b.userId}`).emit('color:settled', {
+                variant: v,
+                roundCode: settledCode,
+                payout,
+                betAmount: b.amount,
+                status,
+                result
+              });
+            }
 
-        io.emit('color:result', {
-          variant: v,
-          roundCode: settledCode,
-          ...result
-        });
+            io.emit('color:result', {
+              variant: v,
+              roundCode: settledCode,
+              ...result
+            });
+          } catch (err) {
+            console.error(`WinGo ${v} settle error:`, err);
+          }
+        })();
       } else {
         st.secondsLeft = currentInfo.secondsLeft;
       }
@@ -542,7 +556,7 @@ function startColorPredictionLoop() {
         betsCount: st.bets.length
       });
     }
-  }, 1000);
+  }, 150);
 }
 
 async function getWingoHistoryPage(variant, page = 1, limit = 10) {

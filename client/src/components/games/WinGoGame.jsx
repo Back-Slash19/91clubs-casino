@@ -106,7 +106,7 @@ function play91Audio(url, kind = 'tick') {
   try {
     getAudioCtx();
     const audio = preloadAudio(url);
-    if (!audio) {
+    if (!audio || audio.readyState < 3) {
       playSynthTone(kind);
       return;
     }
@@ -178,6 +178,7 @@ export default function WinGoGame({ onBack, onOpenWallet }) {
   const [soundOn, setSoundOn] = useState(true);
   const soundRef = useRef(true);
   soundRef.current = soundOn;
+  const lastSoundKeyRef = useRef('');
   const [page, setPage] = useState(1);
   const [totalPages, setTotalPages] = useState(1500);
   const [pageRows, setPageRows] = useState([]);
@@ -249,8 +250,12 @@ export default function WinGoGame({ onBack, onOpenWallet }) {
         setSlip(null);
       }
       if (soundRef.current && d.secondsLeft <= 5 && d.secondsLeft >= 1) {
-        const kind = d.secondsLeft === 1 ? 'finalTick' : 'tick';
-        play91Audio(d.secondsLeft === 1 ? AUDIO_URLS.finalTick : AUDIO_URLS.tick, kind);
+        const key = `${d.roundCode}:${d.secondsLeft}`;
+        if (lastSoundKeyRef.current !== key) {
+          lastSoundKeyRef.current = key;
+          const kind = d.secondsLeft === 1 ? 'finalTick' : 'tick';
+          play91Audio(d.secondsLeft === 1 ? AUDIO_URLS.finalTick : AUDIO_URLS.tick, kind);
+        }
       }
     };
     const onResult = (d) => {
